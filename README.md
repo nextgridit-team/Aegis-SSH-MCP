@@ -3,9 +3,9 @@
 ![Go 1.23](https://img.shields.io/badge/Go-1.23-00ADD8?style=flat-square&logo=go)
 ![MCP compatible](https://img.shields.io/badge/MCP-Compatible-blue?style=flat-square)
 ![Docker supported](https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker)
-![Docker publish workflow status](https://img.shields.io/github/actions/workflow/status/sparksbenjamin/Aegis-SSH-MCP/docker-publish.yml?style=flat-square)
-![MIT license](https://img.shields.io/github/license/sparksbenjamin/Aegis-SSH-MCP?style=flat-square)
-![Go module version](https://img.shields.io/github/go-mod/go-version/sparksbenjamin/Aegis-SSH-MCP?style=flat-square)
+![Docker publish workflow status](https://img.shields.io/github/actions/workflow/status/nextgridit-team/Aegis-SSH-MCP/docker-publish.yml?style=flat-square)
+![MIT license](https://img.shields.io/github/license/nextgridit-team/Aegis-SSH-MCP?style=flat-square)
+![Go module version](https://img.shields.io/github/go-mod/go-version/nextgridit-team/Aegis-SSH-MCP?style=flat-square)
 
 **Give AI agents safe, limited SSH access without handing them a shell.**
 
@@ -15,7 +15,7 @@ It is built for people who want agentic infrastructure workflows, but do **not**
 
 Aegis sits between your MCP client and your servers. It checks every requested command against your rules, opens a short-lived SSH session only when the command is allowed, returns the result, and disconnects.
 
-<img width="1536" height="1024" alt="image" src="https://github.com/user-attachments/assets/6e4b1046-e1ec-4d9e-88d5-434c4c71b07e" />
+<img width="1536" height="1024" alt="Aegis SSH-MCP overview: an MCP client sends a command to the gateway, which validates it against the host rule profile before opening a short-lived SSH session" src="https://github.com/user-attachments/assets/6e4b1046-e1ec-4d9e-88d5-434c4c71b07e" />
 
 Aegis does not replace SSH, Linux permissions, sudo, or host hardening. It helps you keep those controls in charge while giving MCP clients a safer way to interact with real systems.
 
@@ -27,6 +27,8 @@ Quick links:
 - [Security model](#security-model)
 - [Client example: LibreChat](#client-example-librechat)
 - [Documentation](#documentation)
+- [Product page](https://www.nextgridit.com/products/aegis-ssh-mcp/)
+- [Report an issue](https://github.com/nextgridit-team/Aegis-SSH-MCP/issues)
 
 ## What problem does Aegis solve?
 
@@ -174,7 +176,7 @@ A valid token should return `200 OK` and keep the SSE stream open.
 ### Optional: build from source
 
 ```bash
-git clone https://github.com/sparksbenjamin/Aegis-SSH-MCP.git
+git clone https://github.com/nextgridit-team/Aegis-SSH-MCP.git
 cd Aegis-SSH-MCP
 go build -o aegis-ssh-mcp .
 ```
@@ -427,4 +429,4 @@ Until a dedicated contributing guide lands, opening an issue before a large chan
 
 ## License
 
-MIT License
+MIT License. Free and open source, with no paid tier and no support upsell; it is early-stage software maintained best effort.
