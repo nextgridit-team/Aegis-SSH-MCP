@@ -432,7 +432,7 @@ Known limitation:
 
 Registry:
 
-- `ghcr.io/sparksbenjamin/aegis-ssh-mcp`
+- `ghcr.io/nextgridit-team/aegis-ssh-mcp`
 
 Operator quick-start expectation:
 

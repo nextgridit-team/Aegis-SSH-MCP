@@ -12,7 +12,8 @@
 
 services:
   aegis-ssh-mcp:
-    image: ghcr.io/sparksbenjamin/aegis-ssh-mcp:${AEGIS_IMAGE_TAG:-latest}
+    image: ghcr.io/nextgridit-team/aegis-ssh-mcp:${AEGIS_IMAGE_TAG:-latest}
+    build: .
     pull_policy: always
     container_name: aegis-ssh-mcp
 

@@ -147,6 +147,8 @@ docker compose up -d
 docker compose logs -f aegis-ssh-mcp
 ```
 
+GitHub Actions publishes `ghcr.io/nextgridit-team/aegis-ssh-mcp:latest` from tested changes on `main`. Set `AEGIS_IMAGE_TAG=sha-<full-commit>` to pin a build. To run a checkout from source, use `docker compose build` followed by `docker compose up -d --pull never`.
+
 ### 5. Connect your MCP client
 
 Use this SSE endpoint:
