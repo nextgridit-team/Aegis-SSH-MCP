@@ -32,6 +32,12 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 ./...
+      - name: Check the compose file accepts a digest-pinned image
+        run: |
+          set -euo pipefail
+          digest="sha256:$(printf '0%.0s' $(seq 1 64))"
+          rendered="$(AEGIS_IMAGE="ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}" docker compose config)"
+          printf '%s\n' "$rendered" | grep -F "image: ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}"
       - name: Build the runtime image
         run: docker build --tag mcp-check .
       - name: Check the packaged MCP protocol over stdio

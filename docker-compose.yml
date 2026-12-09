@@ -6,7 +6,10 @@
 #   docker compose up -d
 #
 # By default this service pulls the published image from GitHub Container
-# Registry (GHCR). Set AEGIS_IMAGE_TAG to pin a specific published version.
+# Registry (GHCR). Pin a build by setting AEGIS_IMAGE to a tag or, preferably,
+# a digest reference:
+#   AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-ssh-mcp:sha-<full-commit>
+#   AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>
 #
 # The checked-in example serves local HTTP SSE on the loopback interface only.
 # For a LAN deployment, enable TLS (see the commented block below) and change
@@ -15,7 +18,7 @@
 
 services:
   aegis-ssh-mcp:
-    image: ghcr.io/nextgridit-team/aegis-ssh-mcp:${AEGIS_IMAGE_TAG:-latest}
+    image: ${AEGIS_IMAGE:-ghcr.io/nextgridit-team/aegis-ssh-mcp:latest}
     build: .
     pull_policy: always
     container_name: aegis-ssh-mcp

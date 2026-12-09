@@ -157,7 +157,7 @@ docker compose up -d
 docker compose logs -f aegis-ssh-mcp
 ```
 
-GitHub Actions publishes `ghcr.io/nextgridit-team/aegis-ssh-mcp:latest` from tested changes on `main`. Set `AEGIS_IMAGE_TAG=sha-<full-commit>` to pin a build. To run a checkout from source, use `docker compose build` followed by `docker compose up -d --pull never`.
+GitHub Actions publishes `ghcr.io/nextgridit-team/aegis-ssh-mcp:latest` from tested changes on `main`, plus `sha-<full-commit>` tags. Pin a build by setting `AEGIS_IMAGE` to a tag or digest, for example `AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>`. To run a checkout from source, use `docker compose build` followed by `docker compose up -d --pull never`. See [docs/operations.md](docs/operations.md) for install, upgrade, digest-pinned rollback, backup/restore and credential rotation procedures.
 
 #### Network exposure and TLS
 
