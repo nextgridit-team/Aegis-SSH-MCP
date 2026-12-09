@@ -157,6 +157,14 @@ docker compose logs -f aegis-ssh-mcp
 
 GitHub Actions publishes `ghcr.io/nextgridit-team/aegis-ssh-mcp:latest` from tested changes on `main`. Set `AEGIS_IMAGE_TAG=sha-<full-commit>` to pin a build. To run a checkout from source, use `docker compose build` followed by `docker compose up -d --pull never`.
 
+#### Network exposure and TLS
+
+The shipped `docker-compose.yml` publishes the SSE port on `127.0.0.1` only, with TLS disabled, because that is the only combination that is safe out of the box: the bearer token and every command would otherwise cross the network in cleartext.
+
+- **Local client on the same machine:** leave it as shipped.
+- **Clients on your LAN:** enable TLS before publishing beyond loopback. Put `tls.crt`/`tls.key` in `./certs`, uncomment the `AEGIS_SSE_TLS_*` variables and the `/certs` mount, set `AEGIS_SSE_DISABLE_TLS: "false"`, set `AEGIS_SSE_BASE_URL` to the `https://` URL clients use, and publish to a specific address such as `192.168.1.10:8443:8443`. A reverse proxy that terminates TLS is also acceptable.
+- **Never** set `AEGIS_SSE_DISABLE_TLS=true` together with a non-loopback published port.
+
 ### 5. Connect your MCP client
 
 Use this SSE endpoint:
