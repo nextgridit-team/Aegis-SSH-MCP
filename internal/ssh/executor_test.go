@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	gossh "golang.org/x/crypto/ssh"
 
@@ -69,6 +71,7 @@ type fixtureServer struct {
 	hostKey   gossh.Signer
 	authorize gossh.PublicKey
 	output    string
+	delay     time.Duration
 
 	mu           sync.Mutex
 	accepts      int
@@ -77,6 +80,11 @@ type fixtureServer struct {
 }
 
 func startFixtureServer(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, output string) *fixtureServer {
+	t.Helper()
+	return startFixtureServerWithDelay(t, hostKey, authorize, output, 0)
+}
+
+func startFixtureServerWithDelay(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, output string, delay time.Duration) *fixtureServer {
 	t.Helper()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -89,6 +97,7 @@ func startFixtureServer(t *testing.T, hostKey gossh.Signer, authorize gossh.Publ
 		hostKey:   hostKey,
 		authorize: authorize,
 		output:    output,
+		delay:     delay,
 	}
 	go server.serve()
 	t.Cleanup(func() { _ = listener.Close() })
@@ -167,6 +176,9 @@ func (s *fixtureServer) handle(conn net.Conn) {
 				s.mu.Unlock()
 
 				_ = req.Reply(true, nil)
+				if s.delay > 0 {
+					time.Sleep(s.delay)
+				}
 				_, _ = channel.Write([]byte(s.output))
 				_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{0}))
 				return
@@ -376,5 +388,84 @@ func TestExecuteRefusesUnpinnedDynamicHostBeforeDialing(t *testing.T) {
 	accepts, _, execs := server.counters()
 	if accepts != 0 || execs != 0 {
 		t.Fatalf("gateway dialed an unpinned host: accepts=%d execs=%d", accepts, execs)
+	}
+}
+
+func TestExecuteContextCancelsRunningCommand(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServerWithDelay(t, hostKey.signer, clientKey.public, "late output", 3*time.Second)
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.MaxOutputBytes = config.DefaultMaxOutputBytes
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := ExecuteContext(ctx, cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected a cancellation error")
+	}
+	if !strings.Contains(err.Error(), "command cancelled") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("cancellation did not interrupt the command promptly: %s", elapsed)
+	}
+
+	_, _, execs := server.counters()
+	if execs != 1 {
+		t.Fatalf("expected exactly one aborted exec, got %d", execs)
+	}
+}
+
+func TestExecuteContextHonoursPreCancelledContext(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, "should never run")
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := ExecuteContext(ctx, cfg, "uptime")
+	if err == nil || !strings.Contains(err.Error(), "command cancelled") {
+		t.Fatalf("expected cancellation error, got %v", err)
+	}
+
+	accepts, _, execs := server.counters()
+	if accepts != 0 || execs != 0 {
+		t.Fatalf("cancelled request reached the host: accepts=%d execs=%d", accepts, execs)
+	}
+}
+
+func TestExecuteCapsCapturedOutputAtConfiguredLimit(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, strings.Repeat("A", 4096))
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.MaxOutputBytes = 512
+
+	result, err := Execute(cfg, "uptime")
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if len(result.Stdout) != 512 {
+		t.Fatalf("expected stdout capped at 512 bytes, got %d", len(result.Stdout))
+	}
+	if !result.StdoutTruncated {
+		t.Fatal("expected stdout to be marked truncated")
+	}
+	if result.StderrTruncated {
+		t.Fatal("expected stderr not to be marked truncated")
 	}
 }

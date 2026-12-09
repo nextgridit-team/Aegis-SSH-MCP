@@ -75,19 +75,20 @@ Recommendation:
 
 ## Are commands logged?
 
-Yes.
+Aegis writes structured audit logs for every command attempt. The record is
+metadata about the request, not a copy of it: the raw command, its arguments and
+the command output are intentionally not stored, because they can contain
+credentials or private data.
 
-Aegis writes structured audit logs for command attempts.
 The audit record includes:
 
 - timestamp
-- host alias
-- command requested
-- validation result
-- validation reason
-- exit code
-- duration
-- a short stdout summary
+- correlation ID (unique per tool call)
+- actor (the local stdio channel, or a non-reversible label derived from the caller's bearer token)
+- configured host alias
+- operation class (the validated executable, or `unclassified`)
+- decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
+- duration, and the exit code when a command exited non-zero
 
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
 

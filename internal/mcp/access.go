@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
 )
 
@@ -15,6 +16,8 @@ type accessContextKey struct{}
 type accessContext struct {
 	Token string
 	Alias string
+	// Actor is the non-reversible caller label written to audit records.
+	Actor string
 }
 
 func buildHostAccessState(cfgs []*config.HostConfig) (map[string]string, map[string]string, error) {
@@ -53,7 +56,17 @@ func withAccessContext(ctx context.Context, token, alias string) context.Context
 	return context.WithValue(ctx, accessContextKey{}, accessContext{
 		Token: token,
 		Alias: alias,
+		Actor: audit.ActorID(token),
 	})
+}
+
+// actorFromContext returns the caller label for the request.  Calls that did
+// not arrive through the authenticated SSE layer are local stdio calls.
+func actorFromContext(ctx context.Context) string {
+	if access, ok := accessFromContext(ctx); ok && access.Actor != "" {
+		return access.Actor
+	}
+	return audit.ActorID("")
 }
 
 func accessFromContext(ctx context.Context) (accessContext, bool) {

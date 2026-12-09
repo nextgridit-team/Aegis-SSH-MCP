@@ -18,6 +18,15 @@ const (
 	AuthMethodPassword AuthMethod = "password"
 )
 
+// DefaultMaxOutputBytes is the per-stream output cap applied when a host
+// config does not set max_output_bytes.
+const DefaultMaxOutputBytes = 64 * 1024
+
+// MaxOutputBytesLimit is the largest per-stream capture cap a config may
+// request.  It keeps a misconfiguration from turning the gateway into an
+// unbounded memory sink.
+const MaxOutputBytesLimit = 16 * 1024 * 1024
+
 // ConfigType controls whether a config targets one fixed host or accepts the
 // SSH host as a tool-call argument.
 type ConfigType string
@@ -44,6 +53,11 @@ type HostConfig struct {
 	RuleProfile string `json:"rule_profile"`
 
 	TimeoutSeconds int `json:"timeout_seconds"`
+
+	// MaxOutputBytes bounds how much of each output stream (stdout and stderr)
+	// the gateway retains and returns for a single command.  Excess bytes are
+	// discarded at capture time and the response is marked as truncated.
+	MaxOutputBytes int `json:"max_output_bytes,omitempty"`
 
 	StealthMode  bool   `json:"stealth_mode"`
 	FakeResponse string `json:"fake_response"`
@@ -171,6 +185,15 @@ func (h *HostConfig) Validate() error {
 	}
 	if h.TimeoutSeconds == 0 {
 		h.TimeoutSeconds = 30
+	}
+	if h.MaxOutputBytes == 0 {
+		h.MaxOutputBytes = DefaultMaxOutputBytes
+	}
+	if h.MaxOutputBytes < 0 {
+		return fmt.Errorf("max_output_bytes must be greater than zero")
+	}
+	if h.MaxOutputBytes > MaxOutputBytesLimit {
+		return fmt.Errorf("max_output_bytes must not exceed %d", MaxOutputBytesLimit)
 	}
 	if len(h.APIKeys) > 0 {
 		seen := make(map[string]struct{}, len(h.APIKeys))

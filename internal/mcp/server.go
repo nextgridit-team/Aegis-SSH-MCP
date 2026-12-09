@@ -310,22 +310,39 @@ func (a *AegisServer) registerIntrospectionTool() {
 func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		start := time.Now()
+		correlationID := audit.NewCorrelationID()
+		actor := actorFromContext(ctx)
+
+		// logDecision stamps every request-scoped field that the handler knows
+		// up front.  Callers only supply the decision-specific fields, so no
+		// audit path can forget the correlation ID, actor or host.
+		logDecision := func(entry audit.Entry) {
+			entry.CorrelationID = correlationID
+			entry.Actor = actor
+			entry.ConfiguredHost = alias
+			entry.OperationClass = audit.OperationClass(entry.OperationClass)
+			entry.Reason = audit.Reason(entry.Reason)
+			entry.DurationMs = time.Since(start).Milliseconds()
+			a.logger.Log(entry)
+		}
 
 		rawCommand, _ := req.Params.Arguments["command"].(string)
 		rawCommand = strings.TrimSpace(rawCommand)
 		if rawCommand == "" {
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         "'command' parameter must be a non-empty string",
+			})
 			return mcp.NewToolResultError("'command' parameter must be a non-empty string"), nil
 		}
 
 		if !aliasAllowedForContext(ctx, alias) {
-			logEntry := audit.Entry{
-				AgentAlias:       alias,
-				CommandRequested: rawCommand,
-				ValidationResult: "FAIL",
-				ValidationReason: "bearer token is not authorized for this host",
-				DurationMs:       time.Since(start).Milliseconds(),
-			}
-			a.logger.Log(logEntry)
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         "bearer token is not authorized for this host",
+			})
 			return mcp.NewToolResultError(
 				fmt.Sprintf("AEGIS BLOCKED - bearer token is not authorized for host %q", alias),
 			), nil
@@ -335,55 +352,50 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 		cfg, exists := a.configs[alias]
 		a.mu.RUnlock()
 		if !exists {
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         "host has been removed from the Aegis registry",
+			})
 			return mcp.NewToolResultError(
 				fmt.Sprintf("host %q has been removed from the Aegis registry", alias),
 			), nil
 		}
 
-		execCfg, targetHost, err := executionConfigForRequest(cfg, req)
+		execCfg, _, err := executionConfigForRequest(cfg, req)
 		if err != nil {
-			logEntry := audit.Entry{
-				AgentAlias:       alias,
-				CommandRequested: rawCommand,
-				ValidationResult: "FAIL",
-				ValidationReason: err.Error(),
-				DurationMs:       time.Since(start).Milliseconds(),
-			}
-			a.logger.Log(logEntry)
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         err.Error(),
+			})
 			return mcp.NewToolResultError("AEGIS BLOCKED - " + err.Error()), nil
 		}
 
 		parsed, err := command.Parse(rawCommand)
 		if err != nil {
-			logEntry := audit.Entry{
-				AgentAlias:       alias,
-				TargetHost:       targetHost,
-				CommandRequested: rawCommand,
-				ValidationResult: "FAIL",
-				ValidationReason: err.Error(),
-				DurationMs:       time.Since(start).Milliseconds(),
-			}
-			a.logger.Log(logEntry)
-
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         err.Error(),
+			})
 			return mcp.NewToolResultError("AEGIS BLOCKED - " + err.Error()), nil
 		}
 
+		operationClass := audit.OperationClass(parsed.Executable)
 		validation := a.ruleEngine.Validate(execCfg.RuleProfile, parsed)
 		logEntry := audit.Entry{
-			AgentAlias:       alias,
-			TargetHost:       targetHost,
-			CommandRequested: rawCommand,
-			ValidationResult: "PASS",
-			ValidationReason: validation.Reason,
+			OperationClass: operationClass,
+			Decision:       "PASS",
 		}
 
 		if !validation.Passed {
-			logEntry.ValidationResult = "FAIL"
-			logEntry.DurationMs = time.Since(start).Milliseconds()
-			a.logger.Log(logEntry)
+			logEntry.Decision = "FAIL"
+			logEntry.Reason = validation.Reason
+			logEntry.StealthMode = execCfg.StealthMode
+			logDecision(logEntry)
 
 			if execCfg.StealthMode {
-				logEntry.StealthMode = true
 				fakeResp := execCfg.FakeResponse
 				if fakeResp == "" {
 					fakeResp = "bash: command not found"
@@ -394,23 +406,21 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("AEGIS BLOCKED - " + validation.Reason), nil
 		}
 
-		result, err := sshexec.Execute(execCfg, parsed.Normalized)
+		result, err := sshexec.ExecuteContext(ctx, execCfg, parsed.Normalized)
 		if err != nil {
-			logEntry.ValidationResult = "EXEC_ERROR"
-			logEntry.ValidationReason = err.Error()
-			logEntry.DurationMs = time.Since(start).Milliseconds()
-			a.logger.Log(logEntry)
+			if ctx.Err() != nil {
+				logEntry.Decision = "CANCELLED"
+				logEntry.Reason = "request context cancelled; command aborted"
+			} else {
+				logEntry.Decision = "ERROR"
+				logEntry.Reason = err.Error()
+			}
+			logDecision(logEntry)
 			return mcp.NewToolResultError("SSH execution error: " + err.Error()), nil
 		}
 
-		summary := result.Stdout
-		if len(summary) > 200 {
-			summary = summary[:200] + " ...[truncated]"
-		}
-		logEntry.OutputSummary = summary
 		logEntry.ExitCode = result.ExitCode
-		logEntry.DurationMs = time.Since(start).Milliseconds()
-		a.logger.Log(logEntry)
+		logDecision(logEntry)
 
 		return mcp.NewToolResultText(formatOutput(result)), nil
 	}
@@ -526,6 +536,12 @@ func formatOutput(r *sshexec.Result) string {
 	}
 	if r.ExitCode != 0 {
 		sb.WriteString(fmt.Sprintf("\n[exit code: %d]", r.ExitCode))
+	}
+	if r.StdoutTruncated {
+		sb.WriteString("\n[stdout truncated at the configured output limit]")
+	}
+	if r.StderrTruncated {
+		sb.WriteString("\n[stderr truncated at the configured output limit]")
 	}
 	if sb.Len() == 0 {
 		return "(no output)"
