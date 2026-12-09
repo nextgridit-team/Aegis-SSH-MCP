@@ -1,31 +1,51 @@
 // Package audit provides structured JSON logging for every command attempt
 // that passes through the Aegis security filter.  All log output goes to
 // stderr so that stdout remains uncontaminated for the MCP stdio transport.
+//
+// The record is deliberately minimal.  It identifies who asked (a stable
+// actor label derived from the caller credential), which configured host was
+// addressed, the operation class, the decision, how long it took and a
+// per-request correlation ID.  Command arguments and command output are never
+// stored: they can contain credentials, private data or response content that
+// must not end up in a log aggregator.
 package audit
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"regexp"
 	"sync"
 	"time"
 )
 
-// Entry is the canonical audit record.  Every field is always emitted so
-// downstream log aggregators (Loki, Elastic, etc.) get a consistent schema.
+// Entry is the canonical audit record.  Request-scoped entries always carry a
+// correlation ID, an actor label, the configured host alias and an operation
+// class.  System entries describe gateway lifecycle events.
 type Entry struct {
-	Timestamp        string `json:"timestamp"`
-	AgentAlias       string `json:"agent_alias"`
-	TargetHost       string `json:"target_host,omitempty"`
-	CommandRequested string `json:"command_requested"`
-	// ValidationResult is one of: PASS | FAIL | EXEC_ERROR | SYSTEM
-	ValidationResult string `json:"validation_result"`
-	// ValidationReason provides human-readable context for any non-PASS result.
-	ValidationReason string `json:"validation_reason,omitempty"`
-	// OutputSummary is a ≤200-char preview of stdout; never contains redacted data.
-	OutputSummary string `json:"output_summary,omitempty"`
-	ExitCode      int    `json:"exit_code,omitempty"`
-	DurationMs    int64  `json:"duration_ms"`
+	Timestamp     string `json:"timestamp"`
+	CorrelationID string `json:"correlation_id,omitempty"`
+	// Actor is a non-reversible label for the caller credential.  It is
+	// "local-stdio" for the stdio transport and a short SHA256 prefix of the
+	// bearer token for the SSE transport.  The token itself is never logged.
+	Actor string `json:"actor"`
+	// ConfiguredHost is the alias of the host config that served the call,
+	// never the caller-supplied target argument.
+	ConfiguredHost string `json:"configured_host,omitempty"`
+	// OperationClass is the validated executable name (for example "uptime"),
+	// or "unclassified" when the request could not be parsed.
+	OperationClass string `json:"operation_class"`
+	// Decision is one of: PASS | FAIL | ERROR | CANCELLED | SYSTEM.
+	Decision string `json:"decision"`
+	// Reason is a short, non-sensitive explanation for a non-PASS decision.
+	Reason string `json:"reason,omitempty"`
+	// ExitCode is the remote command exit status for executed commands.
+	ExitCode   int   `json:"exit_code,omitempty"`
+	DurationMs int64 `json:"duration_ms"`
 	// StealthMode is true when the Aegis filter returned a honeypot response
 	// instead of a real error.
 	StealthMode bool `json:"stealth_mode,omitempty"`
@@ -36,12 +56,18 @@ type Entry struct {
 // safe to call Log from concurrent Goroutines.
 type Logger struct {
 	mu  sync.Mutex
-	out *os.File
+	out io.Writer
 }
 
 // New returns a Logger that writes to stderr.
 func New() *Logger {
 	return &Logger{out: os.Stderr}
+}
+
+// NewWithWriter returns a Logger that writes to w.  Used by tests and by
+// embedders that already own a log sink.
+func NewWithWriter(w io.Writer) *Logger {
+	return &Logger{out: w}
 }
 
 // NewWithFile returns a Logger that appends to the file at path (creates it
@@ -75,11 +101,56 @@ func (l *Logger) Log(e Entry) {
 }
 
 // System is a convenience wrapper for internal / watcher events.
-func (l *Logger) System(action, result, reason string) {
+func (l *Logger) System(action, decision, reason string) {
 	l.Log(Entry{
-		AgentAlias:       "aegis-system",
-		CommandRequested: action,
-		ValidationResult: result,
-		ValidationReason: reason,
+		Actor:          "aegis-system",
+		OperationClass: action,
+		Decision:       decision,
+		Reason:         reason,
 	})
+}
+
+var operationClassPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+
+// OperationClass normalises a parsed executable name into a bounded,
+// non-sensitive class label.  Anything that does not look like a plain
+// program name collapses to "unclassified" so a crafted token cannot smuggle
+// data into the audit stream.
+func OperationClass(executable string) string {
+	if operationClassPattern.MatchString(executable) {
+		return executable
+	}
+	return "unclassified"
+}
+
+// maxReasonLength bounds the free-text explanation an entry may carry.
+const maxReasonLength = 300
+
+// Reason trims a failure explanation to a bounded, single-line string.
+func Reason(reason string) string {
+	if len(reason) > maxReasonLength {
+		reason = reason[:maxReasonLength] + " ...[truncated]"
+	}
+	return reason
+}
+
+// ActorID derives a stable, non-reversible caller label from a bearer token.
+// An empty token means the local stdio transport, which has no network caller.
+func ActorID(token string) string {
+	if token == "" {
+		return "local-stdio"
+	}
+	sum := sha256.Sum256([]byte(token))
+	return "key:" + hex.EncodeToString(sum[:6])
+}
+
+// NewCorrelationID returns a random 128-bit request identifier as hex.
+func NewCorrelationID() string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		// crypto/rand failure is fatal for correlation; fall back to a
+		// timestamp-derived value rather than emitting an empty ID.
+		return fmt.Sprintf("ts-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf[:])
 }

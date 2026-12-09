@@ -144,9 +144,26 @@ Aegis mandates an **ephemeral lifecycle** for every command:
 Comprehensive auditing and data isolation are critical for ensuring accountability.
 
 ### Structured Audit Logs
-Aegis logs all validation decisions to standard error (stderr), which are normally captured by standard container log collectors (e.g., Docker, Vector, or CloudWatch):
-- Logs include: timestamp, client IP, host alias, executable name, raw command, validation decision (Passed/Blocked), and validation failure reasons.
-- Highly useful for detecting malicious intent, tuning whitelists, or reviewing agent actions.
+Aegis emits one JSON record per command attempt to standard error (stderr), which is normally captured by container log collectors (e.g. Docker, Vector, or CloudWatch). Every request-scoped record carries:
+
+- `timestamp`
+- `correlation_id` — a random 128-bit identifier generated for that tool call, so one request can be followed across logs
+- `actor` — `local-stdio`, or `key:<12 hex>` derived from the SHA-256 of the caller's bearer token; the token itself is never stored
+- `configured_host` — the alias of the host config that served the call, never a caller-supplied target
+- `operation_class` — the validated executable name (for example `uptime`), or `unclassified` when the request failed before parsing
+- `decision` — `PASS`, `FAIL`, `ERROR`, `CANCELLED` or `SYSTEM`
+- `duration_ms`, and `exit_code` when a command exited non-zero
+
+The record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
+
+### Caller Isolation and Revocation
+Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every SSE request. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its SSE session was established earlier.
+
+### Output Limits
+Every host config has a per-stream capture cap, `max_output_bytes` (default `65536`, maximum `16777216`). Output beyond the cap is discarded at capture time instead of buffered, and the tool response is marked `[stdout truncated at the configured output limit]`. This keeps a chatty or hostile command from exhausting gateway memory or flooding the model context.
+
+### Cancellation
+When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. The audit record for that attempt is written with decision `CANCELLED`.
 
 ### Output Redaction
 To prevent sensitive information (such as database credentials, API keys, or private system keys) from being returned to the AI model or client, Aegis supports **regex-based output redaction**:

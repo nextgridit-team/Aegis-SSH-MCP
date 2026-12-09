@@ -323,6 +323,29 @@ Example:
 
 Use a larger value if the host is slow to accept SSH connections.
 
+### `max_output_bytes`
+
+Optional.
+
+Default:
+
+```json
+65536
+```
+
+This caps how much of each output stream (stdout and stderr) Aegis retains and
+returns for a single command. The maximum accepted value is `16777216` (16 MiB).
+
+Example:
+
+```json
+"max_output_bytes": 8192
+```
+
+Bytes beyond the cap are discarded at capture time rather than buffered, and the
+tool response ends with a truncation notice. Lower it for hosts whose commands
+can produce very chatty output; raise it only as far as the client needs.
+
 ### `stealth_mode`
 
 Optional.
@@ -492,6 +515,8 @@ Important behavior:
 - a token can belong to only one host config
 - SSE startup requires at least one configured token somewhere in the config set
 - if a host has no `api_keys`, nothing can authenticate to that host's SSE endpoint
+- every SSE request re-validates the token against the live config, so removing a token and letting the watcher reload the config revokes it immediately, including sessions that were already open
+- audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged
 
 Clients must send these values as:
 

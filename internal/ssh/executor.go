@@ -13,6 +13,7 @@ package ssh
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -30,12 +31,27 @@ type Result struct {
 	Stdout   string
 	Stderr   string
 	ExitCode int
+
+	// StdoutTruncated and StderrTruncated report that the stream exceeded the
+	// configured max_output_bytes cap and was cut off at capture time.
+	StdoutTruncated bool
+	StderrTruncated bool
 }
 
 // Execute opens a connection to the host described by cfg, runs command in a
 // single non-interactive session and returns the captured output.
 // It never leaves an open session regardless of outcome.
 func Execute(cfg *config.HostConfig, command string) (*Result, error) {
+	return ExecuteContext(context.Background(), cfg, command)
+}
+
+// ExecuteContext behaves like Execute but aborts the connection and session
+// when ctx is cancelled, so a client disconnect cannot leave a command running.
+func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string) (*Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("command cancelled: %w", err)
+	}
+
 	fingerprint, err := cfg.FingerprintFor(cfg.HostIP)
 	if err != nil {
 		return nil, err
@@ -50,8 +66,12 @@ func Execute(cfg *config.HostConfig, command string) (*Result, error) {
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 
 	// ── TCP dial ────────────────────────────────────────────────────────────
-	rawConn, err := net.DialTimeout("tcp", addr, timeout)
+	dialer := &net.Dialer{Timeout: timeout}
+	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("command cancelled: %w", ctxErr)
+		}
 		return nil, fmt.Errorf("TCP dial %s: %w", addr, err)
 	}
 
@@ -71,17 +91,44 @@ func Execute(cfg *config.HostConfig, command string) (*Result, error) {
 	}
 	defer session.Close()
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	session.Stdout = &stdoutBuf
-	session.Stderr = &stderrBuf
+	limit := cfg.MaxOutputBytes
+	if limit <= 0 {
+		limit = config.DefaultMaxOutputBytes
+	}
+	stdoutBuf := newLimitedBuffer(limit)
+	stderrBuf := newLimitedBuffer(limit)
+	session.Stdout = stdoutBuf
+	session.Stderr = stderrBuf
+
+	if err := session.Start(command); err != nil {
+		return nil, fmt.Errorf("session.Start: %w", err)
+	}
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- session.Wait() }()
+
+	var runErr error
+	select {
+	case runErr = <-waitCh:
+	case <-ctx.Done():
+		// Closing the session tears down the channel; the remote command is
+		// interrupted and Wait returns.  Bound the wait so a wedged transport
+		// cannot pin the handler goroutine.
+		_ = session.Close()
+		select {
+		case <-waitCh:
+		case <-time.After(2 * time.Second):
+		}
+		return nil, fmt.Errorf("command cancelled: %w", ctx.Err())
+	}
 
 	exitCode := 0
-	if err := session.Run(command); err != nil {
+	if runErr != nil {
 		// A non-zero exit code is not an executor error; propagate it normally.
-		if exitErr, ok := err.(*gossh.ExitError); ok {
+		if exitErr, ok := runErr.(*gossh.ExitError); ok {
 			exitCode = exitErr.ExitStatus()
 		} else {
-			return nil, fmt.Errorf("session.Run: %w", err)
+			return nil, fmt.Errorf("session.Run: %w", runErr)
 		}
 	}
 
@@ -95,11 +142,46 @@ func Execute(cfg *config.HostConfig, command string) (*Result, error) {
 	}
 
 	return &Result{
-		Stdout:   stdout,
-		Stderr:   stderr,
-		ExitCode: exitCode,
+		Stdout:          stdout,
+		Stderr:          stderr,
+		ExitCode:        exitCode,
+		StdoutTruncated: stdoutBuf.truncated,
+		StderrTruncated: stderrBuf.truncated,
 	}, nil
 }
+
+// limitedBuffer keeps at most limit bytes written to it and records whether
+// anything was dropped.  It always reports a full write so the remote command
+// never blocks on a full pipe because of the local capture cap.
+type limitedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func newLimitedBuffer(limit int) *limitedBuffer {
+	return &limitedBuffer{limit: limit}
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	remaining := b.limit - b.buf.Len()
+	if remaining > 0 {
+		n := len(p)
+		if n > remaining {
+			n = remaining
+		}
+		b.buf.Write(p[:n])
+	}
+	if len(p) > remaining {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
 
 // buildClientConfig assembles a gossh.ClientConfig from a HostConfig.
 func buildClientConfig(cfg *config.HostConfig, fingerprint string) (*gossh.ClientConfig, error) {
