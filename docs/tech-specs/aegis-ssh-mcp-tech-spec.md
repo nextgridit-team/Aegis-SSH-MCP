@@ -274,7 +274,7 @@ Responsibilities:
 - create SSH client config
 - load key or password auth
 - enforce key file permission checks
-- optionally verify host key fingerprints
+- require and verify the pinned host key fingerprint before authentication
 - execute one non-interactive SSH command
 - collect stdout, stderr, exit code
 - apply redaction before returning output
@@ -337,7 +337,7 @@ Host config schema:
   "fake_response": "",
   "redaction_enabled": false,
   "redaction_patterns": [],
-  "host_key_fingerprint": "",
+  "host_key_fingerprint": "SHA256:replace-this-with-the-real-host-key",
   "api_keys": [
     "change-me-server-key"
   ]
@@ -361,7 +361,9 @@ Dynamic profile schema:
   "fake_response": "",
   "redaction_enabled": false,
   "redaction_patterns": [],
-  "host_key_fingerprint": "",
+  "pinned_hosts": {
+    "192.168.1.42": "SHA256:replace-this-with-the-real-host-key"
+  },
   "api_keys": [
     "change-me-linux-dynamic-key"
   ]
@@ -375,6 +377,7 @@ Notes:
 - `alias` must be unique
 - sanitized endpoint aliases must also be unique
 - `host_ip` is required for `host` configs and omitted for `dynamic` configs
+- `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
@@ -499,7 +502,7 @@ Important implementation detail:
 - host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for SSE sessions
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
-- if `host_key_fingerprint` is empty, host-key verification is insecure
+- an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
 - TLS is required for the recommended SSE deployment model
 
 ## Validation Performed In This Session

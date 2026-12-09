@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,8 +51,71 @@ type HostConfig struct {
 	RedactionEnabled  bool     `json:"redaction_enabled"`
 	RedactionPatterns []string `json:"redaction_patterns"`
 
-	HostKeyFingerprint string   `json:"host_key_fingerprint"`
-	APIKeys            []string `json:"api_keys"`
+	// HostKeyFingerprint pins the identity of the host named by HostIP.  It is
+	// required for fixed-host configs and must be empty for dynamic configs,
+	// which pin every authorized host in PinnedHosts instead.
+	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
+
+	// PinnedHosts maps an authorized hostname or IP to its pinned SHA256 host
+	// key fingerprint.  Dynamic configs require at least one entry; a call for
+	// a host that is not listed here is refused before any connection is made.
+	PinnedHosts map[string]string `json:"pinned_hosts,omitempty"`
+
+	APIKeys []string `json:"api_keys"`
+}
+
+// IdentityError marks a configuration whose managed-host identity cannot be
+// established.  Unlike other validation problems, which only skip the offending
+// file, an identity error fails the whole config scan so an unverified host is
+// never silently dropped from the release surface.
+type IdentityError struct {
+	Reason string
+}
+
+func (e *IdentityError) Error() string { return e.Reason }
+
+// ValidateFingerprint reports whether fp is an SHA256 host key fingerprint of
+// the form produced by ssh-keyscan / ssh-keygen -lf (for example
+// "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU").
+func ValidateFingerprint(fp string) error {
+	const prefix = "SHA256:"
+	value := strings.TrimSpace(fp)
+	if value == "" {
+		return fmt.Errorf("host key fingerprint is empty")
+	}
+	if !strings.HasPrefix(value, prefix) {
+		return fmt.Errorf("host key fingerprint %q must start with %q", value, prefix)
+	}
+	encoded := strings.TrimRight(strings.TrimPrefix(value, prefix), "=")
+	decoded, err := base64.RawStdEncoding.DecodeString(encoded)
+	if err != nil {
+		return fmt.Errorf("host key fingerprint %q is not valid base64: %w", value, err)
+	}
+	if len(decoded) != 32 {
+		return fmt.Errorf("host key fingerprint %q does not encode a 32-byte SHA256 digest", value)
+	}
+	return nil
+}
+
+// normalizeHost lowercases a hostname and trims surrounding space so pinned
+// lookups are insensitive to formatting but never prefix-match.
+func normalizeHost(host string) string {
+	return strings.ToLower(strings.TrimSpace(host))
+}
+
+// FingerprintFor returns the pinned SHA256 fingerprint for host, or an error
+// when the host has no pinned identity.
+func (h *HostConfig) FingerprintFor(host string) (string, error) {
+	if fp := strings.TrimSpace(h.HostKeyFingerprint); fp != "" {
+		return fp, nil
+	}
+	if fp, ok := h.PinnedHosts[normalizeHost(host)]; ok {
+		return fp, nil
+	}
+	return "", fmt.Errorf(
+		"host %q has no pinned host key (add it to pinned_hosts); refusing to connect",
+		host,
+	)
 }
 
 // Validate normalizes defaults and returns an error if any required field is absent.
@@ -98,6 +163,9 @@ func (h *HostConfig) Validate() error {
 	if strings.TrimSpace(h.RuleProfile) == "" {
 		return fmt.Errorf("rule_profile is required")
 	}
+	if err := h.validateHostIdentity(); err != nil {
+		return &IdentityError{Reason: err.Error()}
+	}
 	if h.SSHPort == 0 {
 		h.SSHPort = 22
 	}
@@ -121,6 +189,57 @@ func (h *HostConfig) Validate() error {
 		h.APIKeys = normalized
 	}
 
+	return nil
+}
+
+// validateHostIdentity enforces that every config pins the identity of the
+// hosts it can reach.  Fixed-host configs pin one fingerprint; dynamic configs
+// must enumerate every authorized host in pinned_hosts.
+func (h *HostConfig) validateHostIdentity() error {
+	if h.ConfigType == ConfigTypeDynamic {
+		if strings.TrimSpace(h.HostKeyFingerprint) != "" {
+			return fmt.Errorf(
+				"host_key_fingerprint is not valid with config_type %q; use pinned_hosts",
+				ConfigTypeDynamic,
+			)
+		}
+		if len(h.PinnedHosts) == 0 {
+			return fmt.Errorf(
+				"pinned_hosts is required with config_type %q: list every authorized host and its SHA256 fingerprint",
+				ConfigTypeDynamic,
+			)
+		}
+
+		normalized := make(map[string]string, len(h.PinnedHosts))
+		for host, fingerprint := range h.PinnedHosts {
+			key := normalizeHost(host)
+			if key == "" {
+				return fmt.Errorf("pinned_hosts contains an empty host name")
+			}
+			if err := ValidateFingerprint(fingerprint); err != nil {
+				return fmt.Errorf("pinned_hosts[%q]: %w", host, err)
+			}
+			normalized[key] = strings.TrimSpace(fingerprint)
+		}
+		h.PinnedHosts = normalized
+		return nil
+	}
+
+	if strings.TrimSpace(h.HostKeyFingerprint) == "" {
+		return fmt.Errorf(
+			"host_key_fingerprint is required: pin the %q host key before serving this host",
+			h.Alias,
+		)
+	}
+	if err := ValidateFingerprint(h.HostKeyFingerprint); err != nil {
+		return err
+	}
+	if len(h.PinnedHosts) > 0 {
+		return fmt.Errorf(
+			"pinned_hosts is only valid with config_type %q",
+			ConfigTypeDynamic,
+		)
+	}
 	return nil
 }
 
@@ -163,6 +282,13 @@ func ScanConfigDir(dir string) ([]*HostConfig, error) {
 		path := filepath.Join(dir, entry.Name())
 		cfg, err := LoadHostConfig(path)
 		if err != nil {
+			var identityErr *IdentityError
+			if errors.As(err, &identityErr) {
+				return nil, fmt.Errorf(
+					"host identity is not pinned in %s: %w; refusing to load the config set",
+					entry.Name(), err,
+				)
+			}
 			fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: skipping %s: %v\n", entry.Name(), err)
 			continue
 		}

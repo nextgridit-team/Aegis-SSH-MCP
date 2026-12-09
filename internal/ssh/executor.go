@@ -4,8 +4,9 @@
 //   - Uses ssh.Session.Run() exclusively — no interactive shell, no PTY.
 //     This eliminates an entire class of session-hijacking attacks.
 //   - Private key permissions are checked before the key is read.
-//   - HostKeyFingerprint, when configured, is verified against the remote
-//     server's public key before any auth material is transmitted.
+//   - Every connection requires a pinned host key fingerprint.  A host without
+//     one, or a server presenting a different key, aborts the handshake before
+//     authentication, so credentials are never sent to an unverified peer.
 //   - Output redaction is applied after execution so sensitive strings are
 //     never returned to the LLM context window.
 package ssh
@@ -35,7 +36,12 @@ type Result struct {
 // single non-interactive session and returns the captured output.
 // It never leaves an open session regardless of outcome.
 func Execute(cfg *config.HostConfig, command string) (*Result, error) {
-	sshCfg, err := buildClientConfig(cfg)
+	fingerprint, err := cfg.FingerprintFor(cfg.HostIP)
+	if err != nil {
+		return nil, err
+	}
+
+	sshCfg, err := buildClientConfig(cfg, fingerprint)
 	if err != nil {
 		return nil, fmt.Errorf("build SSH config: %w", err)
 	}
@@ -96,7 +102,7 @@ func Execute(cfg *config.HostConfig, command string) (*Result, error) {
 }
 
 // buildClientConfig assembles a gossh.ClientConfig from a HostConfig.
-func buildClientConfig(cfg *config.HostConfig) (*gossh.ClientConfig, error) {
+func buildClientConfig(cfg *config.HostConfig, fingerprint string) (*gossh.ClientConfig, error) {
 	var authMethods []gossh.AuthMethod
 
 	switch cfg.AuthMethod {
@@ -114,7 +120,7 @@ func buildClientConfig(cfg *config.HostConfig) (*gossh.ClientConfig, error) {
 		return nil, fmt.Errorf("unsupported auth_method: %q", cfg.AuthMethod)
 	}
 
-	hostKeyCallback, err := buildHostKeyCallback(cfg.HostKeyFingerprint)
+	hostKeyCallback, err := buildHostKeyCallback(fingerprint)
 	if err != nil {
 		return nil, err
 	}
@@ -156,24 +162,22 @@ func loadPrivateKey(path string) (gossh.Signer, error) {
 	return signer, nil
 }
 
-// buildHostKeyCallback returns a host-key verification callback.
+// buildHostKeyCallback returns a host-key verification callback that accepts
+// exactly one pinned SHA256 fingerprint.
 //
-//   - When fingerprint is provided it is verified exactly.
-//   - When fingerprint is empty it falls back to InsecureIgnoreHostKey with a
-//     warning, suitable for isolated lab networks only.
+// There is no insecure fallback: an empty or malformed fingerprint is an
+// error, so a config that lost its pin cannot silently degrade to trust-on-
+// first-use.
 func buildHostKeyCallback(fingerprint string) (gossh.HostKeyCallback, error) {
-	if fingerprint == "" {
-		fmt.Fprintf(os.Stderr,
-			"[AEGIS] WARNING: host_key_fingerprint not set — using InsecureIgnoreHostKey. "+
-				"Set this field in production.\n")
-		return gossh.InsecureIgnoreHostKey(), nil //nolint:gosec // intentional lab fallback
+	if err := config.ValidateFingerprint(fingerprint); err != nil {
+		return nil, fmt.Errorf("host identity verification is required: %w", err)
 	}
 
+	want := strings.TrimSpace(fingerprint)
 	return func(_ string, _ net.Addr, key gossh.PublicKey) error {
 		got := gossh.FingerprintSHA256(key)
-		if got != fingerprint {
-			return fmt.Errorf("host key fingerprint mismatch: want %s got %s",
-				fingerprint, got)
+		if got != want {
+			return fmt.Errorf("host key fingerprint mismatch: want %s got %s", want, got)
 		}
 		return nil
 	}, nil
