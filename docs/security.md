@@ -30,7 +30,7 @@ Aegis enforces multiple clear trust boundaries to isolate clients, the gateway i
 
 ### Boundary 1: Client to Aegis Gateway
 - **Authentication**: Access to Aegis SSE (Server-Sent Events) endpoints requires a Bearer Authorization Token configured in `api_keys` on a per-host basis. 
-- **Encryption**: Transport security (HTTPS/TLS) is strongly recommended for production environments using standard certificates placed in `/certs` or managed via an upstream reverse proxy.
+- **Encryption**: Transport security (HTTPS/TLS) is mandatory for anything other than a same-machine client. The shipped Compose file publishes the SSE port on `127.0.0.1` only and leaves TLS disabled; to serve LAN clients, enable TLS with a certificate in `/certs` (or terminate TLS at a reverse proxy) and publish to a specific LAN address. Cleartext SSE must never be published beyond loopback, because bearer tokens and command output travel in it.
 - **Tenant Isolation**: Each host configuration file behaves as a separate endpoint and authentication boundary. An API key for one host alias cannot access or execute commands on another.
 
 ### Boundary 2: Aegis to Remote Host
@@ -152,3 +152,39 @@ Aegis logs all validation decisions to standard error (stderr), which are normal
 To prevent sensitive information (such as database credentials, API keys, or private system keys) from being returned to the AI model or client, Aegis supports **regex-based output redaction**:
 - Add `"redaction_enabled": true` and `"redaction_patterns": ["regex1", "regex2"]` to a host configuration file.
 - Any output matching the regex list is automatically replaced with `[REDACTED]` before being transmitted back to the MCP client.
+
+---
+
+## 6. Installation Surface and File Permissions
+
+The shipped `docker-compose.yml` is written so the first install is closed by default.
+
+### What is published
+
+| Setting | Shipped value | Why |
+| :--- | :--- | :--- |
+| `ports` | `127.0.0.1:8443:8443` | The SSE listener is reachable only from the Docker host. Publishing `8443:8443` would expose cleartext bearer tokens to every interface. |
+| `AEGIS_SSE_DISABLE_TLS` | `"true"` | Accepted only because the port is loopback-only. Set to `"false"` with a certificate before publishing to a LAN address or reverse proxy. |
+| `cap_drop` / `no-new-privileges` / `read_only` | `ALL`, enabled, enabled | The runtime container starts with no capabilities, cannot gain privileges, and has a read-only root filesystem with a small `/tmp` tmpfs. |
+
+### Mounts
+
+`configs/`, `rules/`, `keys/` and `certs/` are bind-mounted **read-only** into the container. Aegis only ever reads them, and a compromised container cannot modify the rules or host definitions that constrain it. Host-side edits still propagate through the bind mount and are picked up by the file watcher, so configuration and rule changes are hot-reloaded without a restart.
+
+### Host-side permissions
+
+The container runs as UID/GID `65532`. On the host:
+
+- private keys: `0600` (or `0400`) owned by the account that starts the container. The SSH layer refuses to load a key that is group- or world-readable, so this is enforced at runtime, not only documented.
+- host configs: `0600`. They contain bearer tokens and, for password auth, the SSH password in plain text.
+- the `configs/` directory: `0700` where practical, so the filenames and aliases are not world-readable either.
+- `certs/`: private key `0600`, certificate `0644`.
+
+Verify the modes the container actually sees:
+
+```bash
+ls -l configs keys certs
+docker compose exec aegis-ssh-mcp ls -l /configs /rules /keys
+```
+
+Read-only mounts do not change file modes; they only stop writes from inside the container. Fix modes on the host, then reload.
