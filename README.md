@@ -9,6 +9,8 @@
 
 **Give AI agents safe, limited SSH access without handing them a shell.**
 
+**Quick start:** [install and run in five minutes](#quick-start).
+
 Aegis-SSH-MCP is a small MCP-native bridge that lets an AI agent run **approved commands** on Linux hosts over SSH.
 
 It is built for people who want agentic infrastructure workflows, but do **not** want to give an AI unrestricted terminal access.
@@ -404,6 +406,11 @@ The README is meant to help you understand and try Aegis quickly. The deeper doc
 - [`docs/readme-authoring.md`](docs/readme-authoring.md): README authoring guidance for this repo
 
 ## Screenshots
+<!-- Demo GIF slot (cut from the product walkthrough before publication).
+     Insert here as: ![Aegis SSH-MCP: an allowed command and a blocked one, with the audit lines](docs/media/demo.gif)
+     Rules: 15–20 s silent loop, 1200 px wide, <= 5 MB, poster frame = first frame,
+     no customer names, no real hostnames or IPs from outside the demo fixture.
+     Do not add the image until docs/media/demo.gif exists in the repository. -->
 
 <details>
 <summary>Open screenshots</summary>
@@ -448,6 +455,10 @@ Contributions are welcome, especially around:
 - testing and validation
 
 Until a dedicated contributing guide lands, opening an issue before a large change is the best way to align on direction.
+
+## NextGridIT
+
+Aegis SSH-MCP is part of the [NextGridIT](https://www.nextgridit.com) Aegis lineup, alongside SSH and HTTP access for AI agents, DNS policy and blocklist feeds — see [github.com/nextgridit-team](https://github.com/nextgridit-team) for all of them. Product page: [Aegis SSH-MCP](https://www.nextgridit.com/products/aegis-ssh-mcp/). For deployment questions, [contact NextGridIT](https://www.nextgridit.com/contact/).
 
 ## License
 
