@@ -1,0 +1,27 @@
+{
+  "config_type": "host",
+  "alias": "example-host",
+  "host_ip": "192.168.1.10",
+  "ssh_port": 22,
+  "ssh_user": "ops",
+  "auth_method": "key",
+  "key_path": "/keys/example-host_ed25519",
+  "rule_profile": "readonly-safe",
+  "timeout_seconds": 30,
+
+  "host_key_fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+
+  "api_keys": [
+    "change-me-example-host-token"
+  ],
+
+  "stealth_mode": false,
+  "fake_response": "",
+
+  "redaction_enabled": true,
+  "redaction_patterns": [
+    "(?i)password[=:\\s]+\\S+",
+    "(?i)token[=:\\s]+\\S+",
+    "(?i)secret[=:\\s]+\\S+"
+  ]
+}

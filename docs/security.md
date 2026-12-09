@@ -35,7 +35,7 @@ Aegis enforces multiple clear trust boundaries to isolate clients, the gateway i
 
 ### Boundary 2: Aegis to Remote Host
 - **Authentication**: Aegis connects using standard, secure SSH protocols with strong authentication (Ed25519/RSA private keys or password auth).
-- **Host Key Pinning**: Aegis supports pinning the remote host key fingerprint (`host_key_fingerprint`). If set, the connection is immediately aborted if the host key changes, preventing Man-in-the-Middle (MitM) attacks.
+- **Host Key Pinning (required)**: Every fixed-host config must set `host_key_fingerprint`, and every dynamic profile must list its authorized hosts in `pinned_hosts`. The connection is aborted during the handshake if the host presents a different key, before any credential is sent. A config without a pinned identity is rejected at load time, and the SSH layer has no trust-on-first-use fallback. See [the rotation procedure](config.md#rotating-a-pinned-host-key).
 - **Credential Protection**: Private keys are kept strictly in the host's `/keys` mount and are never exposed to the client or the AI.
 
 ### Boundary 3: Aegis Container Sandbox

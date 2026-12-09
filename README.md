@@ -136,8 +136,16 @@ The important parts are:
 - `ssh_user`: the Linux user Aegis connects as
 - `key_path`: the private key path inside the container
 - `rule_profile`: the command rules this host uses
-- `host_key_fingerprint`: pins the SSH host key
+- `host_key_fingerprint`: required; Aegis refuses the host until this matches the server's real SHA256 host key
 - `api_keys`: bearer tokens allowed to reach this host endpoint
+
+Read the real fingerprint out of band, for example from the host console:
+
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+The leading `SHA256:` is part of the value. A host config without a valid fingerprint fails to load, and the gateway will not start with one in `configs/`. The rotation procedure is in [`docs/config.md`](docs/config.md#rotating-a-pinned-host-key).
 
 ### 4. Start Aegis
 
@@ -252,7 +260,7 @@ For example, a host with alias `docker` becomes:
 
 If one agent needs access to two hosts, add Aegis twice in the MCP client: one endpoint and one token per host alias.
 
-A dynamic profile uses the same rule and SSH execution engine, but the MCP tool call supplies the host:
+A dynamic profile uses the same rule and SSH execution engine, but the MCP tool call supplies the host. Every host it may reach must be pinned in `pinned_hosts`; a call for an unlisted host is refused before any connection is made:
 
 ```json
 {
@@ -262,6 +270,9 @@ A dynamic profile uses the same rule and SSH execution engine, but the MCP tool 
   "auth_method": "key",
   "key_path": "/keys/linux-dynamic.pem",
   "rule_profile": "readonly-safe",
+  "pinned_hosts": {
+    "192.168.1.42": "SHA256:replace-this-with-the-real-host-key"
+  },
   "api_keys": [
     "change-me-linux-dynamic-key"
   ]
@@ -334,7 +345,7 @@ Aegis uses defense in depth. It is not one magic security layer; it is several s
 Recommended production posture:
 
 - use dedicated least-privileged SSH users
-- pin SSH host keys with `host_key_fingerprint`
+- pin SSH host keys with `host_key_fingerprint`; the gateway will not load or dial an unpinned host
 - use narrow rule profiles first
 - enable TLS or run behind a trusted reverse proxy
 - rotate bearer tokens regularly
@@ -351,7 +362,8 @@ Host configs can also include:
 - `fake_response`: custom response used when `stealth_mode` is enabled
 - `redaction_enabled`: masks matching output before results are returned
 - `redaction_patterns`: regex patterns used for output redaction
-- `host_key_fingerprint`: recommended SSH host key pinning
+
+`host_key_fingerprint` is required for fixed-host configs, and `pinned_hosts` is required for dynamic profiles; both are covered above.
 
 ## Client example: LibreChat
 

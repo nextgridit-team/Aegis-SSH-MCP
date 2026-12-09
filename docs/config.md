@@ -27,8 +27,7 @@ Host config files live in the `configs/` directory.
 
 Examples:
 
-- `configs/proxmox-node.json`
-- `configs/dell-r820.json`
+- `configs/example-host.json` — one fixed host on `readonly-safe`
 
 Only `.json` files are loaded from that directory.
 
@@ -45,6 +44,7 @@ That means:
 Important behavior:
 
 - one bad config file is skipped with a warning if it fails normal field validation
+- a config whose managed-host identity is missing or malformed fails the whole config sync, because an unverified host must never be served even silently; fix or remove the file
 - duplicate host aliases fail the config sync
 - duplicate endpoint aliases after sanitizing also fail the config sync
 - duplicate bearer tokens across different hosts also fail the config sync
@@ -83,14 +83,16 @@ Dynamic SSH profile example:
   "key_path": "/keys/linux-dynamic.pem",
   "rule_profile": "readonly-safe",
   "timeout_seconds": 30,
-  "host_key_fingerprint": "",
+  "pinned_hosts": {
+    "192.168.1.42": "SHA256:replace-this-with-the-real-host-key"
+  },
   "api_keys": [
     "change-me-linux-dynamic-key"
   ]
 }
 ```
 
-This creates a tool named `aegis_ssh_linux-dynamic` that accepts both `host` and `command`.
+This creates a tool named `aegis_ssh_linux-dynamic` that accepts both `host` and `command`. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
 
 Password-based SSH example:
 
@@ -410,24 +412,62 @@ Important behavior:
 
 ### `host_key_fingerprint`
 
-Optional, but strongly recommended.
+Required for `config_type: "host"`.
 
 Example:
 
 ```json
-"host_key_fingerprint": "SHA256:abc123replace-this"
+"host_key_fingerprint": "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 ```
 
-This pins the remote SSH host key.
+This pins the remote SSH host key. Aegis verifies the key the server presents against this value during the handshake, before any credentials are sent.
 
 Important behavior:
 
-- if this value is set, Aegis verifies the remote host key exactly
-- if this value is empty, Aegis logs a warning and falls back to insecure host-key verification
+- a host config without a fingerprint fails validation, and one invalid host config fails the whole config sync
+- the SSH layer also refuses to dial without a pinned fingerprint, so there is no trust-on-first-use fallback
+- the value must be the SHA256 fingerprint, including the `SHA256:` prefix
+- a mismatched fingerprint aborts the handshake and no authentication is attempted
+- placeholders are rejected: the value must be a real SHA256 fingerprint, and the shipped `configs/example-host.json` uses an all-zero placeholder that cannot match any host, so the example fails closed until you replace it
 
-Recommendation:
+Read the value out of band, from the host console or a trusted management channel:
 
-- set this in production
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+#### Rotating a pinned host key
+
+Rotate the host key and the pin together, and verify at each step:
+
+1. Record the current fingerprint and keep a copy of the working config file so you can roll back.
+2. Generate or install the new host key on the target host using its normal procedure, and read the new fingerprint from the host console.
+3. Update `host_key_fingerprint` in that host's config file. Aegis reloads `configs/` on write; if the new value is malformed or the host presents a different key, the sync or handshake fails and the previous registry entry keeps serving.
+4. Run one read-only call (`uptime` on the `readonly-safe` profile) and confirm it succeeds.
+5. Remove the old key material from the host and the old config copy once the new pin is verified.
+
+If a rotation fails mid-way, restore the saved config file and restart the host's key rollback; Aegis will accept the previous fingerprint again.
+
+### `pinned_hosts`
+
+Required for `config_type: "dynamic"`; not valid on a fixed host config.
+
+Example:
+
+```json
+"pinned_hosts": {
+  "192.168.1.42": "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+  "web-01.example.com": "SHA256:9f2a..."
+}
+```
+
+Maps each authorized hostname or IP to its pinned SHA256 fingerprint. Hostnames are compared case-insensitively and exactly, so a lookalike suffix does not match.
+
+Important behavior:
+
+- a dynamic profile with no entries is rejected at validation
+- a tool call for a host that is not listed is refused before the gateway opens a socket
+- each entry is validated the same way as `host_key_fingerprint`
 
 ### `api_keys`
 
