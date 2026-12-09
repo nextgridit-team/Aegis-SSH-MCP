@@ -180,6 +180,13 @@ The container runs as UID/GID `65532`. On the host:
 - the `configs/` directory: `0700` where practical, so the filenames and aliases are not world-readable either.
 - `certs/`: private key `0600`, certificate `0644`.
 
+A fresh checkout gives the example config `0644`; tighten it before use:
+
+```bash
+chmod 600 configs/*.json
+chmod 600 keys/* 2>/dev/null || true
+```
+
 Verify the modes the container actually sees:
 
 ```bash
