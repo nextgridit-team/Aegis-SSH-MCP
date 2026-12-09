@@ -7,12 +7,16 @@
 #
 # By default this service pulls the published image from GitHub Container
 # Registry (GHCR). Set AEGIS_IMAGE_TAG to pin a specific published version.
-# This checked-in example defaults to local HTTP SSE with TLS disabled.
-# Uncomment the TLS lines below if you want HTTPS.
+#
+# The checked-in example serves local HTTP SSE on the loopback interface only.
+# For a LAN deployment, enable TLS (see the commented block below) and change
+# the published port to an explicit LAN address; never publish cleartext SSE
+# beyond 127.0.0.1.
 
 services:
   aegis-ssh-mcp:
-    image: ghcr.io/sparksbenjamin/aegis-ssh-mcp:${AEGIS_IMAGE_TAG:-latest}
+    image: ghcr.io/nextgridit-team/aegis-ssh-mcp:${AEGIS_IMAGE_TAG:-latest}
+    build: .
     pull_policy: always
     container_name: aegis-ssh-mcp
 
@@ -29,18 +33,25 @@ services:
       # AEGIS_SSE_TLS_KEY_FILE: /certs/tls.key
 
     ports:
-      - "${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}"
+      # Loopback-only. Cleartext SSE must not be reachable from the network.
+      # For LAN clients, terminate TLS here (or in a reverse proxy) and publish
+      # to the LAN address explicitly, for example "192.168.1.10:8443:8443".
+      - "127.0.0.1:${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}"
 
     volumes:
-      # Host definitions - writable so fsnotify picks up live changes.
+      # Host definitions are read-only in the container. Aegis never writes
+      # here; edits made on the host still arrive through fsnotify and are
+      # hot-reloaded without restarting the container.
       - type: bind
         source: ./configs
         target: /configs
+        read_only: true
 
-      # Security profiles - writable so rule updates don't require restart.
+      # Security profiles - read-only for the same reason as configs.
       - type: bind
         source: ./rules
         target: /rules
+        read_only: true
 
       # SSH private keys - read-only; ensure strict permissions on the host.
       - type: bind

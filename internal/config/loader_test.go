@@ -1,28 +1,40 @@
 package config
 
 import (
+	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+// testFingerprint is a syntactically valid SHA256 fingerprint (32 zero bytes).
+var testFingerprint = "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(make([]byte, 32)), "=")
+
+func writeConfig(t *testing.T, dir, name, body string) string {
+	t.Helper()
+
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+	return path
+}
+
 func TestLoadHostConfigAppliesDefaults(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, "host.json")
-	err := os.WriteFile(path, []byte(`{
+	path := writeConfig(t, dir, "host.json", `{
   "alias": "test-host",
   "host_ip": "192.168.1.10",
   "ssh_user": "root",
   "auth_method": "key",
   "key_path": "/keys/test.pem",
-  "rule_profile": "readonly-safe"
-}`), 0o600)
-	if err != nil {
-		t.Fatalf("write host config: %v", err)
-	}
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "`+testFingerprint+`"
+}`)
 
 	cfg, err := LoadHostConfig(path)
 	if err != nil {
@@ -44,18 +56,17 @@ func TestLoadDynamicConfigAllowsMissingHostIP(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, "dynamic.json")
-	err := os.WriteFile(path, []byte(`{
+	path := writeConfig(t, dir, "dynamic.json", `{
   "config_type": "dynamic",
   "alias": "linux-readonly",
   "ssh_user": "ops",
   "auth_method": "key",
   "key_path": "/keys/ops.pem",
-  "rule_profile": "readonly-safe"
-}`), 0o600)
-	if err != nil {
-		t.Fatalf("write dynamic config: %v", err)
-	}
+  "rule_profile": "readonly-safe",
+  "pinned_hosts": {
+    "192.168.1.42": "`+testFingerprint+`"
+  }
+}`)
 
 	cfg, err := LoadHostConfig(path)
 	if err != nil {
@@ -74,21 +85,16 @@ func TestScanConfigDirRejectsDuplicateAliases(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	first := filepath.Join(dir, "one.json")
-	second := filepath.Join(dir, "two.json")
-
-	for _, path := range []string{first, second} {
-		err := os.WriteFile(path, []byte(`{
+	for _, name := range []string{"one.json", "two.json"} {
+		writeConfig(t, dir, name, `{
   "alias": "dup-host",
   "host_ip": "192.168.1.10",
   "ssh_user": "root",
   "auth_method": "key",
   "key_path": "/keys/test.pem",
-  "rule_profile": "readonly-safe"
-}`), 0o600)
-		if err != nil {
-			t.Fatalf("write host config %s: %v", path, err)
-		}
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "`+testFingerprint+`"
+}`)
 	}
 
 	_, err := ScanConfigDir(dir)
@@ -104,13 +110,14 @@ func TestValidateNormalizesAPIKeys(t *testing.T) {
 	t.Parallel()
 
 	cfg := &HostConfig{
-		Alias:       "test-host",
-		HostIP:      "192.168.1.10",
-		SSHUser:     "root",
-		AuthMethod:  AuthMethodKey,
-		KeyPath:     "/keys/test.pem",
-		RuleProfile: "readonly-safe",
-		APIKeys:     []string{" alpha ", "", "beta", "alpha"},
+		Alias:              "test-host",
+		HostIP:             "192.168.1.10",
+		SSHUser:            "root",
+		AuthMethod:         AuthMethodKey,
+		KeyPath:            "/keys/test.pem",
+		RuleProfile:        "readonly-safe",
+		HostKeyFingerprint: testFingerprint,
+		APIKeys:            []string{" alpha ", "", "beta", "alpha"},
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -122,5 +129,174 @@ func TestValidateNormalizesAPIKeys(t *testing.T) {
 	}
 	if cfg.APIKeys[0] != "alpha" || cfg.APIKeys[1] != "beta" {
 		t.Fatalf("unexpected normalized API keys: %v", cfg.APIKeys)
+	}
+}
+
+func TestValidateRejectsMissingHostKeyFingerprint(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		Alias:       "test-host",
+		HostIP:      "192.168.1.10",
+		SSHUser:     "root",
+		AuthMethod:  AuthMethodKey,
+		KeyPath:     "/keys/test.pem",
+		RuleProfile: "readonly-safe",
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("expected missing host key fingerprint error")
+	}
+	var identityErr *IdentityError
+	if !errors.As(err, &identityErr) {
+		t.Fatalf("expected an IdentityError, got %T: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "host_key_fingerprint is required") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateRejectsMalformedHostKeyFingerprint(t *testing.T) {
+	t.Parallel()
+
+	for _, fingerprint := range []string{
+		"replace-this-with-your-real-host-key",
+		"MD5:aa:bb:cc",
+		"SHA256:",
+		"SHA256:not-base64!!",
+		"SHA256:c2hvcnQ=",
+	} {
+		cfg := &HostConfig{
+			Alias:              "test-host",
+			HostIP:             "192.168.1.10",
+			SSHUser:            "root",
+			AuthMethod:         AuthMethodKey,
+			KeyPath:            "/keys/test.pem",
+			RuleProfile:        "readonly-safe",
+			HostKeyFingerprint: fingerprint,
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("expected %q to be rejected", fingerprint)
+		}
+	}
+}
+
+func TestValidateDynamicConfigRequiresPinnedHosts(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:  ConfigTypeDynamic,
+		Alias:       "linux-dynamic",
+		SSHUser:     "ops",
+		AuthMethod:  AuthMethodKey,
+		KeyPath:     "/keys/ops.pem",
+		RuleProfile: "readonly-safe",
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("expected missing pinned_hosts error")
+	}
+	if !strings.Contains(err.Error(), "pinned_hosts is required") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateDynamicConfigNormalizesPinnedHosts(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:  ConfigTypeDynamic,
+		Alias:       "linux-dynamic",
+		SSHUser:     "ops",
+		AuthMethod:  AuthMethodKey,
+		KeyPath:     "/keys/ops.pem",
+		RuleProfile: "readonly-safe",
+		PinnedHosts: map[string]string{"  WEB-01.Example.COM ": testFingerprint},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate dynamic config: %v", err)
+	}
+
+	fingerprint, err := cfg.FingerprintFor("web-01.example.com")
+	if err != nil {
+		t.Fatalf("fingerprint for normalized host: %v", err)
+	}
+	if fingerprint != testFingerprint {
+		t.Fatalf("unexpected fingerprint: %q", fingerprint)
+	}
+}
+
+func TestValidateRejectsFingerprintFieldOnDynamicConfig(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:         ConfigTypeDynamic,
+		Alias:              "linux-dynamic",
+		SSHUser:            "ops",
+		AuthMethod:         AuthMethodKey,
+		KeyPath:            "/keys/ops.pem",
+		RuleProfile:        "readonly-safe",
+		HostKeyFingerprint: testFingerprint,
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("expected host_key_fingerprint rejection on a dynamic config")
+	}
+	if !strings.Contains(err.Error(), "use pinned_hosts") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestScanConfigDirFailsOnUnpinnedIdentity(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeConfig(t, dir, "pinned.json", `{
+  "alias": "pinned-host",
+  "host_ip": "192.168.1.10",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "`+testFingerprint+`"
+}`)
+	writeConfig(t, dir, "unpinned.json", `{
+  "alias": "unpinned-host",
+  "host_ip": "192.168.1.11",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe"
+}`)
+
+	cfgs, err := ScanConfigDir(dir)
+	if err == nil {
+		t.Fatalf("expected the scan to fail, got %d loaded hosts", len(cfgs))
+	}
+	if !strings.Contains(err.Error(), "host identity is not pinned in unpinned.json") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestFingerprintForRejectsUnlistedHost(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:  ConfigTypeDynamic,
+		PinnedHosts: map[string]string{"allowed.example.com": testFingerprint},
+	}
+
+	if _, err := cfg.FingerprintFor("other.example.com"); err == nil {
+		t.Fatal("expected an unpinned host error")
+	}
+	if _, err := cfg.FingerprintFor("allowed.example.com.evil"); err == nil {
+		t.Fatal("expected suffix hosts not to match a pinned name")
+	}
+	if _, err := cfg.FingerprintFor("allowed.example.com"); err != nil {
+		t.Fatalf("expected the pinned host to resolve: %v", err)
 	}
 }

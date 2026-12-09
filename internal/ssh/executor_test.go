@@ -1,0 +1,380 @@
+package ssh
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	gossh "golang.org/x/crypto/ssh"
+
+	"aegis-ssh-mcp/internal/config"
+)
+
+// testKey is a disposable identity used by the in-process fixtures.
+type testKey struct {
+	signer  gossh.Signer
+	private ed25519.PrivateKey
+	public  gossh.PublicKey
+}
+
+func newTestKey(t *testing.T) testKey {
+	t.Helper()
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	signer, err := gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	sshPub, err := gossh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatalf("public key: %v", err)
+	}
+
+	return testKey{signer: signer, private: priv, public: sshPub}
+}
+
+// writeKeyFile writes the client key as an OpenSSH private key with 0600
+// permissions, the only mode the executor accepts.
+func writeKeyFile(t *testing.T, key testKey) string {
+	t.Helper()
+
+	block, err := gossh.MarshalPrivateKey(key.private, "")
+	if err != nil {
+		t.Fatalf("marshal private key: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatalf("write key: %v", err)
+	}
+	return path
+}
+
+// fixtureServer is a synthetic SSH server.  It records how far a client got so
+// tests can assert that a rejected identity never reaches authentication or
+// command execution.
+type fixtureServer struct {
+	listener  net.Listener
+	hostKey   gossh.Signer
+	authorize gossh.PublicKey
+	output    string
+
+	mu           sync.Mutex
+	accepts      int
+	authAttempts int
+	execCount    int
+}
+
+func startFixtureServer(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, output string) *fixtureServer {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+
+	server := &fixtureServer{
+		listener:  listener,
+		hostKey:   hostKey,
+		authorize: authorize,
+		output:    output,
+	}
+	go server.serve()
+	t.Cleanup(func() { _ = listener.Close() })
+
+	return server
+}
+
+func (s *fixtureServer) addr() string { return s.listener.Addr().String() }
+
+func (s *fixtureServer) counters() (accepts, auths, execs int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.accepts, s.authAttempts, s.execCount
+}
+
+func (s *fixtureServer) serve() {
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			return
+		}
+
+		s.mu.Lock()
+		s.accepts++
+		s.mu.Unlock()
+
+		go s.handle(conn)
+	}
+}
+
+func (s *fixtureServer) handle(conn net.Conn) {
+	defer conn.Close()
+
+	serverCfg := &gossh.ServerConfig{
+		PublicKeyCallback: func(_ gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
+			s.mu.Lock()
+			s.authAttempts++
+			s.mu.Unlock()
+
+			if !bytes.Equal(key.Marshal(), s.authorize.Marshal()) {
+				return nil, fmt.Errorf("unknown client key")
+			}
+			return nil, nil
+		},
+	}
+	serverCfg.AddHostKey(s.hostKey)
+
+	serverConn, chans, reqs, err := gossh.NewServerConn(conn, serverCfg)
+	if err != nil {
+		return
+	}
+	defer serverConn.Close()
+	go gossh.DiscardRequests(reqs)
+
+	for newChannel := range chans {
+		if newChannel.ChannelType() != "session" {
+			_ = newChannel.Reject(gossh.UnknownChannelType, "unsupported channel")
+			continue
+		}
+
+		channel, requests, err := newChannel.Accept()
+		if err != nil {
+			return
+		}
+
+		go func() {
+			defer channel.Close()
+			for req := range requests {
+				if req.Type != "exec" {
+					_ = req.Reply(false, nil)
+					continue
+				}
+
+				s.mu.Lock()
+				s.execCount++
+				s.mu.Unlock()
+
+				_ = req.Reply(true, nil)
+				_, _ = channel.Write([]byte(s.output))
+				_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{0}))
+				return
+			}
+		}()
+	}
+}
+
+func fixedHostConfig(t *testing.T, addr, keyPath, fingerprint string) *config.HostConfig {
+	t.Helper()
+
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	return &config.HostConfig{
+		ConfigType:         config.ConfigTypeHost,
+		Alias:              "fixture-host",
+		HostIP:             host,
+		SSHPort:            port,
+		SSHUser:            "operator",
+		AuthMethod:         config.AuthMethodKey,
+		KeyPath:            keyPath,
+		RuleProfile:        "readonly-safe",
+		TimeoutSeconds:     5,
+		HostKeyFingerprint: fingerprint,
+	}
+}
+
+func TestExecuteAcceptsPinnedHostIdentity(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, "up 3 days, 2 users")
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+
+	result, err := Execute(cfg, "uptime")
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if result.Stdout != "up 3 days, 2 users" {
+		t.Fatalf("unexpected stdout: %q", result.Stdout)
+	}
+	if result.ExitCode != 0 {
+		t.Fatalf("unexpected exit code: %d", result.ExitCode)
+	}
+
+	_, auths, execs := server.counters()
+	if auths != 1 || execs != 1 {
+		t.Fatalf("expected one authentication and one exec, got auths=%d execs=%d", auths, execs)
+	}
+}
+
+func TestExecuteRejectsMismatchedHostIdentityBeforeAuthentication(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	impostorKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, "should never run")
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey),
+		gossh.FingerprintSHA256(impostorKey.public))
+
+	_, err := Execute(cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected a host key mismatch error")
+	}
+	if !strings.Contains(err.Error(), "host key fingerprint mismatch") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	_, auths, execs := server.counters()
+	if auths != 0 {
+		t.Fatalf("client credentials reached an unverified server: auths=%d", auths)
+	}
+	if execs != 0 {
+		t.Fatalf("command executed on an unverified server: execs=%d", execs)
+	}
+}
+
+func TestExecuteRefusesHostWithoutPinnedIdentity(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, "should never run")
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), "")
+
+	_, err := Execute(cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected a missing identity error")
+	}
+	if !strings.Contains(err.Error(), "has no pinned host key") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	accepts, auths, execs := server.counters()
+	if accepts != 0 || auths != 0 || execs != 0 {
+		t.Fatalf("gateway connected without an identity: accepts=%d auths=%d execs=%d", accepts, auths, execs)
+	}
+}
+
+func TestBuildHostKeyCallbackRejectsInsecureFingerprints(t *testing.T) {
+	t.Parallel()
+
+	for _, fingerprint := range []string{
+		"",
+		"   ",
+		"MD5:aa:bb:cc",
+		"SHA256:not-base64!!",
+		"SHA256:c2hvcnQ=",
+	} {
+		if _, err := buildHostKeyCallback(fingerprint); err == nil {
+			t.Fatalf("expected %q to be rejected", fingerprint)
+		}
+	}
+}
+
+func TestExecuteUsesPinnedHostsForDynamicConfig(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, "up 1 day")
+
+	host, portText, err := net.SplitHostPort(server.addr())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	cfg := &config.HostConfig{
+		ConfigType:  config.ConfigTypeDynamic,
+		Alias:       "linux-dynamic",
+		SSHPort:     port,
+		SSHUser:     "operator",
+		AuthMethod:  config.AuthMethodKey,
+		KeyPath:     writeKeyFile(t, clientKey),
+		RuleProfile: "readonly-safe",
+		PinnedHosts: map[string]string{
+			host: gossh.FingerprintSHA256(hostKey.public),
+		},
+	}
+	// executionConfigForRequest copies the config and fills HostIP from the
+	// caller's host argument; mirror that here.
+	cfg.HostIP = host
+
+	result, err := Execute(cfg, "uptime")
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if result.Stdout != "up 1 day" {
+		t.Fatalf("unexpected stdout: %q", result.Stdout)
+	}
+}
+
+func TestExecuteRefusesUnpinnedDynamicHostBeforeDialing(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServer(t, hostKey.signer, clientKey.public, "should never run")
+
+	host, portText, err := net.SplitHostPort(server.addr())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	cfg := &config.HostConfig{
+		ConfigType:  config.ConfigTypeDynamic,
+		Alias:       "linux-dynamic",
+		HostIP:      host,
+		SSHPort:     port,
+		SSHUser:     "operator",
+		AuthMethod:  config.AuthMethodKey,
+		KeyPath:     writeKeyFile(t, clientKey),
+		RuleProfile: "readonly-safe",
+		PinnedHosts: map[string]string{
+			"other-host.example": gossh.FingerprintSHA256(hostKey.public),
+		},
+	}
+
+	_, err = Execute(cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected an unpinned host error")
+	}
+	if !strings.Contains(err.Error(), "has no pinned host key") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	accepts, _, execs := server.counters()
+	if accepts != 0 || execs != 0 {
+		t.Fatalf("gateway dialed an unpinned host: accepts=%d execs=%d", accepts, execs)
+	}
+}

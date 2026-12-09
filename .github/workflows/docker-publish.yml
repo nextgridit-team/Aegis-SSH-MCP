@@ -1,69 +1,96 @@
-name: Publish Docker Image
+name: Container images
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
   pull_request:
-    branches:
-      - main
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*', '[0-9]*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  docker:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ./go.mod
+          cache-dependency-path: ./go.sum
+      - name: Vet and test the Go module
+        working-directory: .
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Build the runtime image
+        run: docker build --tag mcp-check .
+      - name: Check the packaged MCP protocol over stdio
+        run: |
+          python3 - <<'PYTHON'
+          import json, subprocess
+          request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                "clientInfo": {"name": "ci", "version": "1"}}}
+          reply = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "mcp-check"],
+                                 input=json.dumps(request) + "\n", text=True, capture_output=True,
+                                 check=True, timeout=30)
+          messages = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
+          assert any(m.get("id") == 1 and m.get("result", {}).get("serverInfo") for m in messages), messages
+          PYTHON
+
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
-
+    env:
+      IMAGE: ghcr.io/nextgridit-team/aegis-ssh-mcp
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Run test suite
-        run: go test ./...
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
+            type=sha,format=long,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=tag
-          labels: |
-            org.opencontainers.image.title=Aegis-SSH-MCP
-            org.opencontainers.image.description=Security-hardened MCP gateway for controlled SSH access
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Build and publish image
-        uses: docker/build-push-action@v6
+      - name: Publish to GHCR
+        id: publish
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Verify the registry serves this commit
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "$IMAGE@$DIGEST"
+          actual="$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)"
+          test "$actual" = "$DIGEST"
+          echo "Verified \`$IMAGE@$DIGEST\` for \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
