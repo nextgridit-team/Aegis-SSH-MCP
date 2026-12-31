@@ -44,6 +44,8 @@ That means:
 Important behavior:
 
 - one bad config file is skipped with a warning if it fails normal field validation
+- a config file with an unknown or misspelled field, invalid JSON, or an invalid regex in `redaction_patterns` fails the whole config sync; fix or remove the file
+- a failed config sync keeps the previously loaded host configuration active
 - a config whose managed-host identity is missing or malformed fails the whole config sync, because an unverified host must never be served even silently; fix or remove the file
 - duplicate host aliases fail the config sync
 - duplicate endpoint aliases after sanitizing also fail the config sync
@@ -114,6 +116,8 @@ Password-based SSH example:
 ```
 
 ## Supported Fields
+
+Only the fields listed below are accepted. A field name that is not listed is an error when the file is loaded.
 
 ### `config_type`
 
@@ -454,7 +458,7 @@ Example:
 Important behavior:
 
 - patterns only apply when `redaction_enabled` is `true`
-- invalid regex patterns are skipped
+- every pattern is compiled when the config loads; an invalid regex pattern rejects the config instead of being skipped
 - broad patterns can hide more output than you expect
 
 ### `host_key_fingerprint`

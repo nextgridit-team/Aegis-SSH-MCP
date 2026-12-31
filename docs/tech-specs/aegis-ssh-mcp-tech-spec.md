@@ -231,8 +231,9 @@ Security intent:
 
 Responsibilities:
 
-- parse host config JSON files
+- parse host config JSON files strictly, rejecting unknown fields
 - validate required fields
+- validate and compile `redaction_patterns` regexes at load time
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
 - apply default `command_timeout_seconds=30`
@@ -243,16 +244,17 @@ Responsibilities:
 Important behavior:
 
 - invalid configs are skipped with a warning during scans
-- duplicate aliases fail the full scan because tool identity collisions are unsafe
+- parse errors, unknown fields, invalid redaction patterns, duplicate aliases and broken host pinning fail the full scan so a failed reload keeps the previous state active
 
 ### `internal/rules`
 
 Responsibilities:
 
-- parse rule JSON
+- parse rule JSON strictly, rejecting unknown fields
+- require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists
 - validate executables, arguments, and legacy full-command shapes
-- reload all rule profiles on disk changes
+- reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
 

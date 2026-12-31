@@ -168,8 +168,12 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 
 	// ── Output redaction ────────────────────────────────────────────────────
 	if cfg.RedactionEnabled && len(cfg.RedactionPatterns) > 0 {
-		stdout = applyRedaction(stdout, cfg.RedactionPatterns)
-		stderr = applyRedaction(stderr, cfg.RedactionPatterns)
+		if stdout, err = applyRedaction(stdout, cfg.RedactionPatterns); err != nil {
+			return nil, fmt.Errorf("apply output redaction to stdout: %w", err)
+		}
+		if stderr, err = applyRedaction(stderr, cfg.RedactionPatterns); err != nil {
+			return nil, fmt.Errorf("apply output redaction to stderr: %w", err)
+		}
 	}
 
 	return &Result{
@@ -314,20 +318,17 @@ func buildHostKeyCallback(fingerprint string) (gossh.HostKeyCallback, error) {
 }
 
 // applyRedaction applies each pattern as a regex substitution, replacing any
-// match with "[REDACTED]".  Invalid patterns are silently skipped so a bad
-// pattern doesn't break command execution — it only leaks data, which is
-// always logged as a warning during engine startup.
-func applyRedaction(text string, patterns []string) string {
-	var sb strings.Builder
-	sb.WriteString(text)
-	result := sb.String()
+// match with "[REDACTED]".  A pattern that does not compile returns an error so
+// output is never returned without the requested redaction.
+func applyRedaction(text string, patterns []string) (string, error) {
+	result := text
 
 	for _, raw := range patterns {
 		re, err := regexp.Compile(raw)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("invalid redaction pattern %q: %w", raw, err)
 		}
 		result = re.ReplaceAllString(result, "[REDACTED]")
 	}
-	return result
+	return result, nil
 }
