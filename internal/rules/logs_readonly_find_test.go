@@ -73,3 +73,38 @@ func TestBundledLogsReadonlyFindCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestBundledLogsReadonlyLsFlagForms(t *testing.T) {
+	t.Parallel()
+
+	engine, err := NewEngine(filepath.Join("..", "..", "rules"))
+	if err != nil {
+		t.Fatalf("load bundled profiles: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		command string
+	}{
+		{name: "combined short flags", command: "ls -fls /var/log"},
+		{name: "separate short flags", command: "ls -f -l -s /var/log"},
+		{name: "combined short flags on file", command: "ls -lsh /var/log/syslog"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parsed, err := command.Parse(tc.command)
+			if err != nil {
+				t.Fatalf("parse command %q: %v", tc.command, err)
+			}
+
+			got := engine.Validate("logs-readonly", parsed)
+			if !got.Passed {
+				t.Fatalf("command %q: got passed=%v reason=%q want true", tc.command, got.Passed, got.Reason)
+			}
+		})
+	}
+}

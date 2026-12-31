@@ -11,7 +11,7 @@
     "^find$"
   ],
   "arguments_blacklist_regex": [
-    "(^|\\s)-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)(\\s|=|$)"
+    "(^|\\s)-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf)(\\s|=|$)"
   ],
   "whitelist_regex": [
     "^journalctl(\\s|$)",
