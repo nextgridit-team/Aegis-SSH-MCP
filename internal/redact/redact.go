@@ -6,7 +6,7 @@ import "regexp"
 
 // Apply applies each pattern as a regex substitution, replacing any match
 // with "[REDACTED]". Invalid patterns are skipped so a bad pattern cannot
-// stop command execution; the engine logs such patterns at startup.
+// stop command execution.
 func Apply(text string, patterns []string) string {
 	result := text
 	for _, raw := range patterns {
