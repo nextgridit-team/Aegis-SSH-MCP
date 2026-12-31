@@ -28,12 +28,27 @@ The repo ships with these starter profiles:
 - `proxmox-readonly` for Proxmox VE inventory, cluster, guest, and storage inspection
 - `proxmox-ops` for Proxmox VE guest lifecycle operations and service control
 - `docker-readonly` for Docker host and container inspection
-- `docker-ops` for Docker administration on a Docker host
+- `docker-ops` for Docker inspection and lifecycle actions on existing containers and images
 - `systemd-ops` for service restarts, status checks, and journal access
 - `kubernetes-readonly` for safe `kubectl` inspection and log retrieval
 - `network-diagnostics` for routing, sockets, DNS, and reachability checks
 - `logs-readonly` for `journalctl` and `/var/log` inspection
 - `package-readonly` for installed-package and repo metadata queries
+
+## Docker Profiles and Host Privilege
+
+Docker socket access is root-equivalent: a member of the `docker` group can start a privileged container, mount any host directory into a container, and so read or change anything on the host. Treat any SSH account in the `docker` group, and any Aegis token allowed to run `docker` on that host, as full root on that host. Use the Docker profiles only on a dedicated host or virtual machine where that level of access is intended.
+
+`docker-ops` allows a fixed list of subcommands and options, and every allow pattern is anchored at both ends:
+
+- Inspection and read-only commands: `docker ps`, `images`, `inspect`, `logs`, `info`, `version`, `stats`, `top`, `port`, `diff`, `history`; `docker image ls|inspect|history`; `docker container ls|inspect|logs|stats|top|port|diff`; `docker network ls|inspect`; `docker volume ls|inspect`; `docker system df|info`.
+- Lifecycle actions on existing containers and images: `docker start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `rmi`, `pull`, `tag`; and the matching `docker container` and `docker image` forms.
+- Read-only Compose commands: `docker compose ps|logs|config|version|ls` and `docker-compose ps|logs|config|version`, with optional `-f`/`--file`, `-p`/`--project-name` and `--project-directory` project selection before the subcommand.
+- Docker unit service control: `systemctl start|stop|restart|status|enable|disable|reload docker` (or `docker.service`).
+
+`docker-ops` refuses commands that create or enter containers, copy files between containers and the host, build images, manage plugins, deploy Swarm services or stacks, or select another Docker daemon (`-H`, `--host`, `--context`, `--config` and short forms), whether those options come before or after a subcommand. Mount, volume, device, capability, namespace and privileged options are also refused.
+
+If an operator needs an action this profile now refuses, such as `docker run`, `docker exec` or `docker compose up`, do not widen the bundled profile for every host. Run the action directly on the host as an operator, or add a separate custom rule profile in `rules/` that allows only the exact commands that host needs, keeping in mind that Docker group access is root-equivalent.
 
 ## How Aegis Applies Rules
 
