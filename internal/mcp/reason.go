@@ -36,11 +36,18 @@ func rawAgentReason(req mcpsdk.CallToolRequest) string {
 }
 
 // sanitizedAgentReason normalizes the untrusted reason for logging and
-// applies the host's output redaction patterns when redaction is enabled.
+// applies the host's output redaction patterns when redaction is enabled.  If
+// a pattern cannot be applied, the reason is left out of the audit record
+// rather than recorded unredacted; a host that requires a reason then refuses
+// the call before any connection.
 func sanitizedAgentReason(raw string, cfg *config.HostConfig) string {
 	reason := audit.AgentReason(raw)
 	if reason == "" || cfg == nil || !cfg.RedactionEnabled || len(cfg.RedactionPatterns) == 0 {
 		return reason
 	}
-	return audit.AgentReason(redact.Apply(reason, cfg.RedactionPatterns))
+	redacted, err := redact.Apply(reason, cfg.RedactionPatterns)
+	if err != nil {
+		return ""
+	}
+	return audit.AgentReason(redacted)
 }

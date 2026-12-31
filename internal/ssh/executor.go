@@ -168,8 +168,12 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 
 	// ── Output redaction ────────────────────────────────────────────────────
 	if cfg.RedactionEnabled && len(cfg.RedactionPatterns) > 0 {
-		stdout = redact.Apply(stdout, cfg.RedactionPatterns)
-		stderr = redact.Apply(stderr, cfg.RedactionPatterns)
+		if stdout, err = redact.Apply(stdout, cfg.RedactionPatterns); err != nil {
+			return nil, fmt.Errorf("apply output redaction to stdout: %w", err)
+		}
+		if stderr, err = redact.Apply(stderr, cfg.RedactionPatterns); err != nil {
+			return nil, fmt.Errorf("apply output redaction to stderr: %w", err)
+		}
 	}
 
 	return &Result{

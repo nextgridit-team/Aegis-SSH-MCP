@@ -2,19 +2,22 @@
 // before it is returned to a caller or written to the audit log.
 package redact
 
-import "regexp"
+import (
+	"fmt"
+	"regexp"
+)
 
 // Apply applies each pattern as a regex substitution, replacing any match
-// with "[REDACTED]". Invalid patterns are skipped so a bad pattern cannot
-// stop command execution.
-func Apply(text string, patterns []string) string {
+// with "[REDACTED]". A pattern that does not compile returns an error and no
+// text, so text is never returned without the requested redaction.
+func Apply(text string, patterns []string) (string, error) {
 	result := text
 	for _, raw := range patterns {
 		re, err := regexp.Compile(raw)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("invalid redaction pattern %q: %w", raw, err)
 		}
 		result = re.ReplaceAllString(result, "[REDACTED]")
 	}
-	return result
+	return result, nil
 }

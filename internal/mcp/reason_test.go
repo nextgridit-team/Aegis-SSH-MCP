@@ -10,6 +10,8 @@ import (
 	"time"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
+
+	"aegis-ssh-mcp/internal/config"
 )
 
 func listTools(t *testing.T, h *isolationHarness) []mcpsdk.Tool {
@@ -370,5 +372,19 @@ func TestAgentReasonIsLoggedForCancelledCommand(t *testing.T) {
 	}
 	if entries[0]["agent_reason"] != "cancelled reason" {
 		t.Fatalf("cancelled audit entry lacks agent_reason: %v", entries[0])
+	}
+}
+
+func TestSanitizedAgentReasonOmitsReasonWhenRedactionFails(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-AGENT-REASON-SECRET-91c4"
+	cfg := &config.HostConfig{
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`(secret=\S+`},
+	}
+
+	if got := sanitizedAgentReason("check the backup because secret="+secret, cfg); got != "" {
+		t.Fatalf("expected the reason to be omitted when redaction fails, got %q", got)
 	}
 }

@@ -1,12 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -106,6 +109,16 @@ type IdentityError struct {
 
 func (e *IdentityError) Error() string { return e.Reason }
 
+// LoadError marks a configuration whose parse or strict field validation
+// failed.  It also fails the whole config scan so a failed reload keeps the
+// last known good configuration active instead of silently changing what is
+// served.
+type LoadError struct {
+	Reason string
+}
+
+func (e *LoadError) Error() string { return e.Reason }
+
 // ValidateFingerprint reports whether fp is an SHA256 host key fingerprint of
 // the form produced by ssh-keyscan / ssh-keygen -lf (for example
 // "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU").
@@ -200,6 +213,9 @@ func (h *HostConfig) Validate() error {
 	}
 	if strings.TrimSpace(h.RuleProfile) == "" {
 		return fmt.Errorf("rule_profile is required")
+	}
+	if err := validateRedactionPatterns(h.RedactionPatterns); err != nil {
+		return err
 	}
 	if err := h.validateHostIdentity(); err != nil {
 		return &IdentityError{Reason: err.Error()}
@@ -296,6 +312,20 @@ func (h *HostConfig) validateHostIdentity() error {
 	return nil
 }
 
+// validateRedactionPatterns compiles every configured pattern so a broken
+// pattern is refused when the config loads instead of being skipped at output
+// time.
+func validateRedactionPatterns(patterns []string) error {
+	for _, raw := range patterns {
+		if _, err := regexp.Compile(raw); err != nil {
+			return &LoadError{
+				Reason: fmt.Sprintf("invalid redaction pattern %q in redaction_patterns: %v", raw, err),
+			}
+		}
+	}
+	return nil
+}
+
 // LoadHostConfig reads and validates a single JSON host config file.
 func LoadHostConfig(path string) (*HostConfig, error) {
 	data, err := os.ReadFile(path)
@@ -304,8 +334,13 @@ func LoadHostConfig(path string) (*HostConfig, error) {
 	}
 
 	var cfg HostConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, &LoadError{Reason: fmt.Sprintf("parsing %s: %v", path, err)}
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, &LoadError{Reason: fmt.Sprintf("parsing %s: unexpected trailing content", path)}
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -339,6 +374,13 @@ func ScanConfigDir(dir string) ([]*HostConfig, error) {
 			if errors.As(err, &identityErr) {
 				return nil, fmt.Errorf(
 					"host identity is not pinned in %s: %w; refusing to load the config set",
+					entry.Name(), err,
+				)
+			}
+			var loadErr *LoadError
+			if errors.As(err, &loadErr) {
+				return nil, fmt.Errorf(
+					"config %s cannot be loaded: %w; refusing to change the loaded config set",
 					entry.Name(), err,
 				)
 			}
