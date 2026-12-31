@@ -35,6 +35,8 @@ The repo ships with these starter profiles:
 - `logs-readonly` for `journalctl` and `/var/log` inspection
 - `package-readonly` for installed-package and repo metadata queries
 
+In `readonly-safe`, `env` and `printenv` are accepted only on their own, with no arguments; a request that passes arguments or names to either is refused.
+
 ## Docker Profiles and Host Privilege
 
 Docker socket access is root-equivalent: a member of the `docker` group can start a privileged container, mount any host directory into a container, and so read or change anything on the host. Treat any SSH account in the `docker` group, and any Aegis token allowed to run `docker` on that host, as full root on that host. Use the Docker profiles only on a dedicated host or virtual machine where that level of access is intended.
