@@ -1,6 +1,6 @@
 # Aegis-SSH-MCP
 
-![Go 1.23](https://img.shields.io/badge/Go-1.23-00ADD8?style=flat-square&logo=go)
+![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go)
 ![MCP compatible](https://img.shields.io/badge/MCP-Compatible-blue?style=flat-square)
 ![Docker supported](https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker)
 ![Docker publish workflow status](https://img.shields.io/github/actions/workflow/status/nextgridit-team/Aegis-SSH-MCP/docker-publish.yml?style=flat-square)
