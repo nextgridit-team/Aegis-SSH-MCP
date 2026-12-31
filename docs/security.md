@@ -172,6 +172,7 @@ When a caller disconnects or the request context expires, the gateway closes the
 ### Output Redaction
 To prevent sensitive information (such as database credentials, API keys, or private system keys) from being returned to the AI model or client, Aegis supports **regex-based output redaction**:
 - Add `"redaction_enabled": true` and `"redaction_patterns": ["regex1", "regex2"]` to a host configuration file.
+- Every pattern is compiled when the configuration loads; a config with an invalid pattern is refused, and a failed reload keeps the previous configuration active.
 - Any output matching the regex list is automatically replaced with `[REDACTED]` before being transmitted back to the MCP client.
 
 ---

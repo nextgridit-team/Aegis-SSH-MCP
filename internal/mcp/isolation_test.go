@@ -405,6 +405,77 @@ func TestRevokedCallerKeyIsDeniedAtTheAuthLayer(t *testing.T) {
 	}
 }
 
+func TestFailedConfigReloadKeepsPreviousHostState(t *testing.T) {
+	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+	configPath := filepath.Join(h.server.configsDir, "alpha-host.json")
+
+	original, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{
+			name: "unknown field",
+			mutate: func(cfg map[string]any) {
+				cfg["redaction_pattern"] = []string{`password=\S+`}
+			},
+		},
+		{
+			name: "invalid redaction pattern",
+			mutate: func(cfg map[string]any) {
+				cfg["redaction_enabled"] = true
+				cfg["redaction_patterns"] = []string{`(password=\S+`}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg map[string]any
+			if err := json.Unmarshal(original, &cfg); err != nil {
+				t.Fatalf("decode original config: %v", err)
+			}
+			tc.mutate(cfg)
+			broken, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatalf("marshal broken config: %v", err)
+			}
+			if err := os.WriteFile(configPath, broken, 0o600); err != nil {
+				t.Fatalf("write broken config: %v", err)
+			}
+
+			if err := h.server.syncConfigs(); err == nil {
+				t.Fatal("expected config resync to fail")
+			}
+
+			if alias, ok := h.server.aliasForAPIKey("token-alpha"); !ok || alias != "alpha-host" {
+				t.Fatalf("previous host entry was not kept: alias=%q ok=%v", alias, ok)
+			}
+			res := callHostTool(
+				t,
+				h.server.makeToolHandler("alpha-host"),
+				withAccessContext(context.Background(), "token-alpha", "alpha-host"),
+				map[string]any{"command": "uptime"},
+			)
+			if res.IsError || !strings.Contains(resultText(t, res), "alpha-up") {
+				t.Fatalf("previous host configuration did not keep serving: %+v", res)
+			}
+
+			if err := os.WriteFile(configPath, original, 0o600); err != nil {
+				t.Fatalf("restore config: %v", err)
+			}
+			if err := h.server.syncConfigs(); err != nil {
+				t.Fatalf("restore resync: %v", err)
+			}
+		})
+	}
+}
+
 func TestAuditOmitsArgumentsSecretsAndResponseContent(t *testing.T) {
 	const (
 		argumentSecret = "SYNTHETIC-ARGUMENT-SECRET-42f9"
