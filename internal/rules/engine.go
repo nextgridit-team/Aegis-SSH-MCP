@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"aegis-ssh-mcp/internal/command"
+	"aegis-ssh-mcp/internal/strictjson"
 )
 
 // Profile is the in-memory representation of a rules/*.json security profile.
@@ -156,6 +157,9 @@ func loadProfile(path string) (*Profile, error) {
 }
 
 func decodeProfile(data []byte) (Profile, error) {
+	if err := strictjson.RejectDuplicateKeys(data); err != nil {
+		return Profile{}, err
+	}
 	var p Profile
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -171,6 +175,9 @@ func decodeProfile(data []byte) (Profile, error) {
 func compilePatterns(raws []string, field, path string) ([]*regexp.Regexp, error) {
 	compiled := make([]*regexp.Regexp, 0, len(raws))
 	for _, raw := range raws {
+		if strings.TrimSpace(raw) == "" {
+			return nil, fmt.Errorf("%s regex in %s must not be empty", field, path)
+		}
 		re, err := regexp.Compile(raw)
 		if err != nil {
 			return nil, fmt.Errorf("invalid %s regex %q in %s: %w", field, raw, path, err)

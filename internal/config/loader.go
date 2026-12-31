@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"aegis-ssh-mcp/internal/strictjson"
 )
 
 // AuthMethod is the SSH credential strategy for a host.
@@ -343,6 +345,9 @@ func LoadHostConfig(path string) (*HostConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if err := strictjson.RejectDuplicateKeys(data); err != nil {
+		return nil, &LoadError{Reason: fmt.Sprintf("parsing %s: %v", path, err)}
 	}
 
 	var cfg HostConfig

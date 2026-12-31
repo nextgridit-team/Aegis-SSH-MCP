@@ -46,6 +46,7 @@ Important behavior:
 
 - one bad config file is skipped with a warning if it fails normal field validation
 - a config file with an unknown or misspelled field, invalid JSON, or an invalid regex in `redaction_patterns` fails the whole config sync; fix or remove the file
+- a config file that names the same field more than once, in any letter case, fails the whole config sync; keep one entry per field
 - a failed config sync keeps the previously loaded host configuration active
 - a config whose managed-host identity is missing or malformed fails the whole config sync, because an unverified host must never be served even silently; fix or remove the file
 - duplicate host aliases fail the config sync

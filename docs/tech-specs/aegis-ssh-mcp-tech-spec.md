@@ -231,7 +231,7 @@ Security intent:
 
 Responsibilities:
 
-- parse host config JSON files strictly, rejecting unknown fields
+- parse host config JSON files strictly, rejecting unknown fields and repeated field names
 - validate required fields
 - validate and compile `redaction_patterns` regexes at load time
 - apply default `ssh_port=22`
@@ -244,15 +244,15 @@ Responsibilities:
 Important behavior:
 
 - invalid configs are skipped with a warning during scans
-- parse errors, unknown fields, invalid redaction patterns, duplicate aliases and broken host pinning fail the full scan so a failed reload keeps the previous state active
+- parse errors, unknown fields, repeated field names, invalid redaction patterns, duplicate aliases and broken host pinning fail the full scan so a failed reload keeps the previous state active
 
 ### `internal/rules`
 
 Responsibilities:
 
-- parse rule JSON strictly, rejecting unknown fields
+- parse rule JSON strictly, rejecting unknown fields and repeated field names
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
-- compile regex allowlists and blocklists
+- compile regex allowlists and blocklists, rejecting empty pattern entries
 - validate executables, arguments, and legacy full-command shapes
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
