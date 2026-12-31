@@ -76,128 +76,15 @@ Aegis does one job:
 
 ## Quick start
 
-The recommended way to run Aegis is with the included [`docker-compose.yml`](docker-compose.yml).
-
-Prerequisites:
-
-- Docker Compose
-- an MCP client with SSE support
-- a reachable Linux host
-- an SSH key or password for a least-privileged remote user
-
-By default, Aegis exposes MCP over SSE at:
-
-```text
-http://localhost:8443
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/install.sh | sh
 ```
 
-Starter rule profiles are included in [`rules/`](rules/). Keep or copy those profiles when deploying; the quick start only requires you to add host configs and SSH credentials.
+Run that one line on a Linux or macOS computer with Docker (amd64 or arm64). The script checks Docker, Compose, the port and the folder, then creates `~/aegis-ssh-mcp` with the Compose file and the bundled rule profiles. It asks for the first host (name, address, SSH port, user and rule profile, default `readonly-safe`), creates a dedicated SSH key and a random token, shows the host key fingerprint for you to confirm against the host console, starts the gateway on `127.0.0.1:8443` only, and checks that it accepts the token and refuses a call without it. It never uses `sudo`, never installs Docker, and never reads `~/.ssh`.
 
-### 1. Create the local folders
+At the end it prints three things: the public key line to add on the host, the MCP client entry with the URL and token, and one command that tests the first host.
 
-Create these folders next to `docker-compose.yml` if they do not already exist:
-
-```text
-./configs
-./keys
-./certs # only needed if you enable HTTPS
-```
-
-The repository already includes `./rules` with starter rule profiles.
-
-### 2. Add an SSH key
-
-Place the SSH private key Aegis should use in `keys/`.
-
-Keep the key permissions strict and use a dedicated, least-privileged SSH user where possible.
-
-### 3. Add a host config
-
-Create `configs/docker.json`:
-
-```json
-{
-  "alias": "docker",
-  "host_ip": "192.168.1.10",
-  "ssh_port": 22,
-  "ssh_user": "ops",
-  "auth_method": "key",
-  "key_path": "/keys/docker_ed25519",
-  "rule_profile": "docker-readonly",
-  "timeout_seconds": 30,
-  "host_key_fingerprint": "SHA256:replace-this-with-your-real-host-key",
-  "api_keys": [
-    "change-me-docker-key"
-  ]
-}
-```
-
-The important parts are:
-
-- `alias`: the friendly name for this host
-- `ssh_user`: the Linux user Aegis connects as
-- `key_path`: the private key path inside the container
-- `rule_profile`: the command rules this host uses
-- `host_key_fingerprint`: required; Aegis refuses the host until this matches the server's real SHA256 host key
-- `api_keys`: bearer tokens allowed to reach this host endpoint
-
-Read the real fingerprint out of band, for example from the host console:
-
-```bash
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-```
-
-The leading `SHA256:` is part of the value. A host config without a valid fingerprint fails to load, and the gateway will not start with one in `configs/`. The rotation procedure is in [`docs/config.md`](docs/config.md#rotating-a-pinned-host-key).
-
-### 4. Start Aegis
-
-```bash
-docker compose pull
-docker compose up -d
-docker compose logs -f aegis-ssh-mcp
-```
-
-GitHub Actions publishes `ghcr.io/nextgridit-team/aegis-ssh-mcp:latest` from tested changes on `main`, plus `sha-<full-commit>` tags. Pin a build by setting `AEGIS_IMAGE` to a tag or digest, for example `AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>`. To run a checkout from source, use `docker compose build` followed by `docker compose up -d --pull never`. See [docs/operations.md](docs/operations.md) for install, upgrade, digest-pinned rollback, backup/restore and credential rotation procedures.
-
-#### Network exposure and TLS
-
-The shipped `docker-compose.yml` publishes the SSE port on `127.0.0.1` only, with TLS disabled, because that is the only combination that is safe out of the box: the bearer token and every command would otherwise cross the network in cleartext.
-
-- **Local client on the same machine:** leave it as shipped.
-- **Clients on your LAN:** enable TLS before publishing beyond loopback. Put `tls.crt`/`tls.key` in `./certs`, uncomment the `AEGIS_SSE_TLS_*` variables and the `/certs` mount, set `AEGIS_SSE_DISABLE_TLS: "false"`, set `AEGIS_SSE_BASE_URL` to the `https://` URL clients use, and publish to a specific address such as `192.168.1.10:8443:8443`. A reverse proxy that terminates TLS is also acceptable.
-- **Never** set `AEGIS_SSE_DISABLE_TLS=true` together with a non-loopback published port.
-
-### 5. Connect your MCP client
-
-Use this SSE endpoint:
-
-```text
-http://localhost:8443/mcp/docker/sse
-```
-
-Send the bearer token configured in `configs/docker.json`:
-
-```text
-Authorization: Bearer change-me-docker-key
-```
-
-You can test reachability with curl:
-
-```bash
-curl -i -N \
-  -H "Authorization: Bearer change-me-docker-key" \
-  http://localhost:8443/mcp/docker/sse
-```
-
-A valid token should return `200 OK` and keep the SSE stream open.
-
-### Optional: build from source
-
-```bash
-git clone https://github.com/nextgridit-team/Aegis-SSH-MCP.git
-cd Aegis-SSH-MCP
-go build -o aegis-ssh-mcp .
-```
+The installer also accepts options for a non-interactive install (`--host-name`, `--host`, `--ssh-port`, `--ssh-user`, `--profile`, `--fingerprint`), `--add-host`, `--dir`, `--port`, `--version`, `--dry-run` and `--help`. Without a terminal and without a host it prepares the folder, starts nothing and prints the next command. Running it again updates the image and keeps configs, keys, tokens and changed rule profiles. All options, the manual steps, updating and removing are in [`docs/operations.md`](docs/operations.md).
 
 ## How it works
 
@@ -396,6 +283,7 @@ mcpServers:
 
 The README is meant to help you understand and try Aegis quickly. The deeper docs are here:
 
+- [`docs/operations.md`](docs/operations.md): one-line install, all installer options, manual install, upgrade, rollback, backup and removal
 - [`docs/security.md`](docs/security.md): threat model, validation logic, pipeline handling, container hardening, and SSH session behavior
 - [`docs/config.md`](docs/config.md): host config fields, hot reload behavior, aliases, API keys, and key paths
 - [`docs/rules.md`](docs/rules.md): rule profile design, whitelists, blacklists, argument constraints, and starter profiles
