@@ -1,8 +1,10 @@
 package rules
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +24,10 @@ type Profile struct {
 	ExecutableBlacklistRegex []string `json:"executable_blacklist_regex"`
 	ArgumentsWhitelistRegex  []string `json:"arguments_whitelist_regex"`
 	ArgumentsBlacklistRegex  []string `json:"arguments_blacklist_regex"`
+
+	// AllowAllCommands states explicitly that a profile has no whitelist and
+	// intends to allow every command that does not match a blacklist pattern.
+	AllowAllCommands bool `json:"allow_all_commands"`
 
 	compiledWhitelist           []*regexp.Regexp
 	compiledBlacklist           []*regexp.Regexp
@@ -112,58 +118,72 @@ func loadProfile(path string) (*Profile, error) {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 
-	var p Profile
-	if err := json.Unmarshal(data, &p); err != nil {
+	p, err := decodeProfile(data)
+	if err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	if strings.TrimSpace(p.ProfileName) == "" {
 		return nil, fmt.Errorf("rules file %s missing required field: profile_name", path)
 	}
 
-	for _, raw := range p.WhitelistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid whitelist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledWhitelist = append(p.compiledWhitelist, re)
+	if p.compiledWhitelist, err = compilePatterns(p.WhitelistRegex, "whitelist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.BlacklistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid blacklist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledBlacklist = append(p.compiledBlacklist, re)
+	if p.compiledBlacklist, err = compilePatterns(p.BlacklistRegex, "blacklist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ExecutableWhitelistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid executable whitelist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledExecutableWhitelist = append(p.compiledExecutableWhitelist, re)
+	if p.compiledExecutableWhitelist, err = compilePatterns(p.ExecutableWhitelistRegex, "executable whitelist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ExecutableBlacklistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid executable blacklist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledExecutableBlacklist = append(p.compiledExecutableBlacklist, re)
+	if p.compiledExecutableBlacklist, err = compilePatterns(p.ExecutableBlacklistRegex, "executable blacklist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ArgumentsWhitelistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid arguments whitelist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledArgumentsWhitelist = append(p.compiledArgumentsWhitelist, re)
+	if p.compiledArgumentsWhitelist, err = compilePatterns(p.ArgumentsWhitelistRegex, "arguments whitelist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ArgumentsBlacklistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid arguments blacklist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledArgumentsBlacklist = append(p.compiledArgumentsBlacklist, re)
+	if p.compiledArgumentsBlacklist, err = compilePatterns(p.ArgumentsBlacklistRegex, "arguments blacklist", path); err != nil {
+		return nil, err
+	}
+
+	if !p.hasWhitelist() && !p.AllowAllCommands {
+		return nil, fmt.Errorf(
+			"rules file %s defines no whitelist patterns; add whitelist_regex, executable_whitelist_regex or arguments_whitelist_regex, or set allow_all_commands to true to allow every command that no blacklist matches",
+			path,
+		)
 	}
 
 	return &p, nil
+}
+
+func decodeProfile(data []byte) (Profile, error) {
+	var p Profile
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return Profile{}, err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return Profile{}, fmt.Errorf("unexpected trailing content")
+	}
+	return p, nil
+}
+
+func compilePatterns(raws []string, field, path string) ([]*regexp.Regexp, error) {
+	compiled := make([]*regexp.Regexp, 0, len(raws))
+	for _, raw := range raws {
+		re, err := regexp.Compile(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s regex %q in %s: %w", field, raw, path, err)
+		}
+		compiled = append(compiled, re)
+	}
+	return compiled, nil
+}
+
+func (p *Profile) hasWhitelist() bool {
+	return len(p.compiledWhitelist) > 0 ||
+		len(p.compiledExecutableWhitelist) > 0 ||
+		len(p.compiledArgumentsWhitelist) > 0
 }
 
 // Validate runs the blacklist first, then the whitelist for the named profile.

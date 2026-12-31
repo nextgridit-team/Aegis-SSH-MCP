@@ -105,6 +105,8 @@ A rule file looks like this:
 
 ## Supported Fields
 
+Only the fields listed below are accepted. A field name that is not listed is an error when the file is loaded, and a rule reload that fails keeps the previously loaded profiles active.
+
 ### `profile_name`
 
 Required.
@@ -203,6 +205,17 @@ Example:
 
 This is where you block shell chaining, redirects, or dangerous full-command patterns.
 
+### `allow_all_commands`
+
+Optional.
+Default: `false`.
+
+A profile must include at least one non-empty whitelist array: `whitelist_regex`, `executable_whitelist_regex` or `arguments_whitelist_regex`. A profile without any whitelist patterns is refused when it loads. To author a profile that intentionally restricts by blacklist only, set this field to `true` to state that choice explicitly. Blacklist checks still run first and still block matching commands.
+
+```json
+"allow_all_commands": true
+```
+
 ## Validation Order
 
 This is the exact order Aegis uses:
@@ -218,7 +231,8 @@ Important behavior:
 
 - Blacklists always run before whitelists.
 - If a whitelist section exists and nothing matches, the command is blocked.
-- If a whitelist section is empty or omitted, that layer does not restrict anything.
+- Within a whitelist layer, an empty or omitted array adds no restriction from that layer.
+- A profile must contain at least one non-empty whitelist array unless it sets `allow_all_commands` to `true`.
 
 ## What the Rules Match Against
 
@@ -353,7 +367,8 @@ That means:
 
 - editing a rule file updates the active rule set
 - removing a rule file removes that profile from memory
-- invalid JSON or invalid regex patterns cause rule loading to fail
+- invalid JSON, unknown fields, invalid regex patterns, or a missing whitelist cause rule loading to fail
+- a failed reload keeps the previously active rule set in place
 
 If a rule file fails to load, fix the syntax and save it again.
 
