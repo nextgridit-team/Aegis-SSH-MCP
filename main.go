@@ -24,7 +24,7 @@ const bannerFormat = `
 `
 
 func main() {
-	fmt.Fprintf(os.Stderr, bannerFormat, version.Version)
+	_, _ = fmt.Fprintf(os.Stderr, bannerFormat, version.Version)
 
 	logger := audit.New()
 	configsDir := resolveDir("AEGIS_CONFIGS_DIR", "configs", "/configs")
