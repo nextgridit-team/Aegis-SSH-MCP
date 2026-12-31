@@ -35,6 +35,8 @@ The repo ships with these starter profiles:
 - `logs-readonly` for `journalctl` and `/var/log` inspection
 - `package-readonly` for installed-package and repo metadata queries
 
+In `logs-readonly`, the `find` form accepts a path under `/var/log`, a `-maxdepth` depth, and a small set of read-only tests and actions: `-name`, `-iname`, `-path`, `-ipath`, `-type`, `-mtime`, `-mmin`, `-size`, `-user`, `-group`, `-perm`, `-empty`, `-print` and `-print0`. Other options, further path operands and other actions are refused. A host that used a different `find` form receives a refusal and should restrict the request to the listed tests.
+
 In `readonly-safe`, `env` and `printenv` are accepted only on their own, with no arguments; a request that passes arguments or names to either is refused.
 
 ## How Aegis Applies Rules
