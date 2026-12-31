@@ -127,6 +127,7 @@ That last point matters: config changes apply to existing SSE sessions without r
 |       `-- aegis-ssh-mcp-tech-spec.md
 |-- go.mod
 |-- go.sum
+|-- install.sh
 |-- internal/
 |   |-- audit/
 |   |   |-- logger.go
@@ -148,6 +149,7 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |-- rules/
 |   |   |-- bundled_profiles_test.go
 |   |   |-- docker_profile_test.go
+|   |   |-- docker_readonly_profile_test.go
 |   |   |-- engine.go
 |   |   |-- engine_test.go
 |   |   `-- logs_readonly_find_test.go
@@ -177,6 +179,10 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   `-- ubuntu-readonly.json
 |-- scripts/
 |   `-- verify-image.sh
+|-- tests/
+|   |-- install_script_e2e.py
+|   |-- install_script_test.go
+|   `-- install_script_test.py
 `-- versions_test.go
 ```
 
