@@ -57,7 +57,7 @@
     "^iostat(\\s+.*)?$",
     "^dmesg(\\s+(--(ctime|human|kernel|userspace|decode|raw)|-[THkutx]+))*$",
     "^env$",
-    "^printenv(\\s+\\S+)*$"
+    "^printenv$"
   ],
   "blacklist_regex": [
     "^journalctl(\\s+.*)?\\s(-f|--follow|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(\\s|$)",
