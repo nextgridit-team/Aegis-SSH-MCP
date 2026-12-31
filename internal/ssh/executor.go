@@ -141,7 +141,9 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 		_ = client.Close()
 		_ = session.Close()
 		select {
-		case <-waitCh:
+		case err := <-waitCh:
+			// The wait result after teardown is intentionally discarded.
+			_ = err
 		case <-time.After(2 * time.Second):
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {

@@ -481,9 +481,15 @@ Operator note:
 
 ## GitHub Actions Image Publishing
 
-Workflow:
+Workflows:
 
-- `.github/workflows/docker-publish.yml`
+- `.github/workflows/docker-publish.yml` — the `verify` job runs on pull
+  requests, the merge queue, pushes to `main`, tags and manual dispatch. It
+  checks `gofmt`, runs `golangci-lint` with the checked-in `.golangci.yml`,
+  runs `go vet`, the race tests and `govulncheck`, checks the compose file and
+  builds and smoke-tests the image.
+- `.github/workflows/vulnerability-scan.yml` — runs `govulncheck ./...` once a
+  week on `main` and on manual dispatch.
 
 Behavior:
 
@@ -495,6 +501,9 @@ Behavior:
 Important implementation detail:
 
 - the Dockerfile builder image is aligned to Go 1.27 because `go.mod` requires 1.27
+- both Dockerfile base images are pinned by digest (`golang:1.27-alpine@sha256:...`
+  and `gcr.io/distroless/static-debian12:nonroot@sha256:...`); see
+  [docs/operations.md](../operations.md) for how to renew them
 - the build uses `TARGETOS` and `TARGETARCH` so multi-arch GHCR publishing produces correct binaries for `amd64` and `arm64`
 
 ## Security Notes
