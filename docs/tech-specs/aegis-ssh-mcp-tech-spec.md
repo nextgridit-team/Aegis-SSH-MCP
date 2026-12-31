@@ -147,8 +147,10 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |   `-- sse_test.go
 |   |-- rules/
 |   |   |-- bundled_profiles_test.go
+|   |   |-- docker_profile_test.go
 |   |   |-- engine.go
-|   |   `-- engine_test.go
+|   |   |-- engine_test.go
+|   |   `-- logs_readonly_find_test.go
 |   `-- ssh/
 |       |-- executor.go
 |       |-- executor_test.go
