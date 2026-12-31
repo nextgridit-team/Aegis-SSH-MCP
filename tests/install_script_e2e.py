@@ -180,13 +180,13 @@ class MCPClient:
             raise AssertionError(f"initialize failed: {init}")
         self.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
-    def call_tool(self, request_id, tool, command):
+    def call_tool(self, request_id, tool, command, reason):
         self.post(
             {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "method": "tools/call",
-                "params": {"name": tool, "arguments": {"command": command}},
+                "params": {"name": tool, "arguments": {"command": command, "reason": reason}},
             }
         )
         return self.next_message(request_id)
@@ -385,11 +385,21 @@ def main():
         client = MCPClient(gateway_port, "e2e-host", token)
         try:
             client.initialize()
-            allowed = client.call_tool(2, "aegis_ssh_e2e-host", "whoami")
+            allowed = client.call_tool(
+                2,
+                "aegis_ssh_e2e-host",
+                "whoami",
+                "Check which user the gateway connects as",
+            )
             allowed_text, allowed_error, allowed_raw = result_text(allowed)
             if allowed_error or "ops" not in allowed_text:
                 raise AssertionError(f"allowed command failed: {allowed_raw}")
-            refused = client.call_tool(3, "aegis_ssh_e2e-host", "echo should-not-run")
+            refused = client.call_tool(
+                3,
+                "aegis_ssh_e2e-host",
+                "echo should-not-run",
+                "Confirm the gateway refuses a command outside the profile",
+            )
             refused_text, refused_error, refused_raw = result_text(refused)
             if not refused_error and "AEGIS BLOCKED" not in refused_text:
                 raise AssertionError(f"refused command was not refused: {refused_raw}")
