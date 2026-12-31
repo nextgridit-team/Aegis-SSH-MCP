@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -142,10 +143,23 @@ func ValidateFingerprint(fp string) error {
 	return nil
 }
 
-// normalizeHost lowercases a hostname and trims surrounding space so pinned
-// lookups are insensitive to formatting but never prefix-match.
-func normalizeHost(host string) string {
-	return strings.ToLower(strings.TrimSpace(host))
+// NormalizeHost canonicalizes a configured or requested hostname or IP
+// address for comparison, lookup and dialing: it trims surrounding space,
+// removes brackets around an IPv6 literal, canonicalizes an IP address to its
+// standard textual form and lowercases a hostname.  Different spellings of
+// the same IPv6 address therefore resolve to the same pinned host entry.
+func NormalizeHost(host string) string {
+	value := strings.TrimSpace(host)
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		inner := value[1 : len(value)-1]
+		if addr, err := netip.ParseAddr(inner); err == nil && addr.Is6() {
+			return addr.String()
+		}
+	}
+	if addr, err := netip.ParseAddr(value); err == nil {
+		return addr.String()
+	}
+	return strings.ToLower(value)
 }
 
 // FingerprintFor returns the pinned SHA256 fingerprint for host, or an error
@@ -154,7 +168,7 @@ func (h *HostConfig) FingerprintFor(host string) (string, error) {
 	if fp := strings.TrimSpace(h.HostKeyFingerprint); fp != "" {
 		return fp, nil
 	}
-	if fp, ok := h.PinnedHosts[normalizeHost(host)]; ok {
+	if fp, ok := h.PinnedHosts[NormalizeHost(host)]; ok {
 		return fp, nil
 	}
 	return "", fmt.Errorf(
@@ -193,6 +207,9 @@ func (h *HostConfig) Validate() error {
 	}
 	if h.ConfigType == ConfigTypeHost && strings.TrimSpace(h.HostIP) == "" {
 		return fmt.Errorf("host_ip is required")
+	}
+	if h.ConfigType == ConfigTypeHost {
+		h.HostIP = NormalizeHost(h.HostIP)
 	}
 	if strings.TrimSpace(h.SSHUser) == "" {
 		return fmt.Errorf("ssh_user is required")
@@ -281,14 +298,20 @@ func (h *HostConfig) validateHostIdentity() error {
 
 		normalized := make(map[string]string, len(h.PinnedHosts))
 		for host, fingerprint := range h.PinnedHosts {
-			key := normalizeHost(host)
+			key := NormalizeHost(host)
 			if key == "" {
 				return fmt.Errorf("pinned_hosts contains an empty host name")
 			}
 			if err := ValidateFingerprint(fingerprint); err != nil {
 				return fmt.Errorf("pinned_hosts[%q]: %w", host, err)
 			}
-			normalized[key] = strings.TrimSpace(fingerprint)
+			value := strings.TrimSpace(fingerprint)
+			if existing, exists := normalized[key]; exists && existing != value {
+				return fmt.Errorf(
+					"pinned_hosts contains conflicting fingerprints for host %q", key,
+				)
+			}
+			normalized[key] = value
 		}
 		h.PinnedHosts = normalized
 		return nil

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,7 +63,7 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 		return nil, fmt.Errorf("build SSH config: %w", err)
 	}
 
-	addr := fmt.Sprintf("%s:%d", cfg.HostIP, cfg.SSHPort)
+	addr := net.JoinHostPort(config.NormalizeHost(cfg.HostIP), strconv.Itoa(cfg.SSHPort))
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = config.DefaultTimeoutSeconds * time.Second
