@@ -361,6 +361,15 @@ remove bind-mounted configs, keys or rules.
   `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
   SSE `message` event on the open stream. Clients must read responses from the
   stream rather than the POST body.
+- **SSE Host header check**: a request that arrives over a loopback connection
+  must present a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`,
+  with or without a port). Any other `Host` header is answered
+  `403 Forbidden`. The shipped Compose file publishes the port on
+  `127.0.0.1`, so a reverse proxy on the same host that forwards the client's
+  original `Host` header is refused: configure it to rewrite `Host` to
+  `localhost` (or the loopback address it dials). Requests arriving on a
+  non-loopback address are not checked by this default, and no allowed-hosts
+  list is configured.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
   maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.

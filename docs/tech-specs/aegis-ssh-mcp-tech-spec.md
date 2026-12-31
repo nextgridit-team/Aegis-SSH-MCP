@@ -234,6 +234,14 @@ If no `api_keys` are configured across the host configs, SSE startup fails inten
 Missing or invalid bearer tokens return `401 Unauthorized` with a `WWW-Authenticate: Bearer ...` challenge.
 When TLS is disabled, the server logs a warning at startup.
 
+The SSE handler applies the MCP SDK's DNS-rebinding protection with no
+allowed-hosts list configured. A request arriving over a loopback connection
+must carry a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`, with
+or without a port); any other `Host` header is answered `403 Forbidden` before
+any SSE handler runs. A same-host reverse proxy must rewrite `Host` to the
+loopback name it dials. The behaviour is pinned by
+`TestSSELoopbackHostHeaderProtectionIsPinned`.
+
 ## Package Responsibilities
 
 ### `internal/command`
