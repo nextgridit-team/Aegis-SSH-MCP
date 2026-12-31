@@ -40,7 +40,7 @@ func buildHostAccessState(cfgs []*config.HostConfig) (map[string]string, map[str
 			if previousAlias, exists := tokenAliases[token]; exists && previousAlias != cfg.Alias {
 				return nil, nil, fmt.Errorf(
 					"bearer token %q is assigned to both %q and %q",
-					token,
+					audit.ActorID(token),
 					previousAlias,
 					cfg.Alias,
 				)
