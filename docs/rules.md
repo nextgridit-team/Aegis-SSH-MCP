@@ -35,6 +35,8 @@ The repo ships with these starter profiles:
 - `logs-readonly` for `journalctl` and `/var/log` inspection
 - `package-readonly` for installed-package and repo metadata queries
 
+In `readonly-safe`, `env` and `printenv` are accepted only on their own, with no arguments; a request that passes arguments or names to either is refused.
+
 ## How Aegis Applies Rules
 
 Before Aegis runs any SSH command, it does this:
