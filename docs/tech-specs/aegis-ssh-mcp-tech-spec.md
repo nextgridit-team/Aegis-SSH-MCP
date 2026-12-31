@@ -35,6 +35,7 @@ the MCP tool schema and copy that value into a temporary execution config.
 Tool metadata is explicit and pinned by tests:
 
 - `initialize` advertises `capabilities.tools.listChanged: true`
+- `initialize` echoes a requested `protocolVersion` when it is a known legacy revision (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`), answers `2025-11-25` for an unknown, newer or modern (`2026-07-28` or later) requested version, and answers `2025-03-26` when the request omits `protocolVersion`
 - every tool carries annotations
 - `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`

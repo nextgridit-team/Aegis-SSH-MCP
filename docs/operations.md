@@ -342,7 +342,13 @@ remove bind-mounted configs, keys or rules.
 
 ## Compatibility notes
 
-- **MCP protocol**: `2024-11-05`, tools capability with
+- **MCP protocol**: `initialize` negotiates the protocol version with the MCP
+  SDK default. A requested version that is a known legacy revision
+  (`2024-11-05`, `2025-03-26`, `2025-06-18` or `2025-11-25`) is echoed back.
+  An unknown, newer or modern (`2026-07-28` or later) requested version is
+  answered with the newest legacy revision, `2025-11-25`. A request that omits
+  `protocolVersion` is answered with `2025-03-26`. The gateway does not cap
+  negotiation below the SDK. Tools capability is advertised with
   `tools.listChanged: true`. stdio is the default transport; SSE is opt-in with
   `AEGIS_TRANSPORT=sse`.
 - **MCP tool metadata**: `tools/list` sends an `annotations` object on every

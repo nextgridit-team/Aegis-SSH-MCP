@@ -67,6 +67,44 @@ func TestInitializeCapabilitiesArePinned(t *testing.T) {
 	}
 }
 
+func initializeRequestJSONForVersion(version string) string {
+	if version == "" {
+		return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"metadata-test","version":"1"}}}`
+	}
+	return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + version + `","capabilities":{},"clientInfo":{"name":"metadata-test","version":"1"}}}`
+}
+
+func TestInitializeProtocolVersionNegotiationIsPinned(t *testing.T) {
+	t.Parallel()
+
+	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+	cases := []struct {
+		name        string
+		version     string
+		wantVersion string
+	}{
+		{name: "oldest legacy version is echoed", version: "2024-11-05", wantVersion: "2024-11-05"},
+		{name: "2025-03-26 is echoed", version: "2025-03-26", wantVersion: "2025-03-26"},
+		{name: "newer supported version is echoed", version: "2025-06-18", wantVersion: "2025-06-18"},
+		{name: "newest legacy version is echoed", version: "2025-11-25", wantVersion: "2025-11-25"},
+		{name: "unknown version falls back to the newest legacy version", version: "2099-01-01", wantVersion: "2025-11-25"},
+		{name: "modern version is capped at the newest legacy version", version: "2026-07-28", wantVersion: "2025-11-25"},
+		{name: "omitted version falls back to 2025-03-26", version: "", wantVersion: "2025-03-26"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			response := decodeJSONRPCMessage(
+				t,
+				h.server.mcpSrv.HandleMessage(context.Background(), json.RawMessage(initializeRequestJSONForVersion(tc.version))),
+			)
+			result := responseResult(t, response)
+			if result["protocolVersion"] != tc.wantVersion {
+				t.Fatalf("unexpected negotiated protocol version for request %q: got %v want %v", tc.version, result["protocolVersion"], tc.wantVersion)
+			}
+		})
+	}
+}
+
 func TestToolsListMetadataIsPinned(t *testing.T) {
 	t.Parallel()
 
