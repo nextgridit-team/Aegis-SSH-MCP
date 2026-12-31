@@ -28,11 +28,15 @@ jobs:
         with:
           go-version-file: ./go.mod
           cache-dependency-path: ./go.sum
+      - name: ShellCheck the install script
+        run: shellcheck install.sh
       - name: Vet and test the Go module
         working-directory: .
         run: |
           go vet ./...
           go test -race -count=1 ./...
+      - name: Run the installer self-test
+        run: python3 tests/install_script_test.py
       - name: Check the compose file accepts a digest-pinned image
         run: |
           set -euo pipefail
@@ -41,6 +45,8 @@ jobs:
           printf '%s\n' "$rendered" | grep -F "image: ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}"
       - name: Build the runtime image
         run: docker build --build-arg "AEGIS_VERSION=sha-${GITHUB_SHA}" --tag mcp-check .
+      - name: Install with the script and a throwaway SSH server
+        run: python3 tests/install_script_e2e.py
       - name: Check the packaged MCP protocol over stdio
         env:
           AEGIS_VERSION: sha-${{ github.sha }}

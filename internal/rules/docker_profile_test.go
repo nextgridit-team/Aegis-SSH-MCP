@@ -160,5 +160,8 @@ func TestBundledDockerOpsRefusesEscapeCommands(t *testing.T) {
 		{name: "start checkpoint dir eq", profile: "docker-ops", command: "docker start --checkpoint-dir=/var/tmp/ckpt web", allowed: false},
 		{name: "logs volume short separator", profile: "docker-ops", command: "docker logs -v /:/host web", allowed: false},
 		{name: "logs volume attached separator", profile: "docker-ops", command: "docker logs -v/etc:/host web", allowed: false},
+		{name: "start checkpoint restore", profile: "docker-ops", command: "docker start --checkpoint ckpt web", allowed: false},
+		{name: "start checkpoint restore eq", profile: "docker-ops", command: "docker start --checkpoint=ckpt web", allowed: false},
+		{name: "container start checkpoint restore", profile: "docker-ops", command: "docker container start --checkpoint ckpt web", allowed: false},
 	})
 }
