@@ -124,6 +124,7 @@ Create `configs/docker.json`:
   "auth_method": "key",
   "key_path": "/keys/docker_ed25519",
   "rule_profile": "docker-readonly",
+  "require_reason": true,
   "timeout_seconds": 30,
   "host_key_fingerprint": "SHA256:replace-this-with-your-real-host-key",
   "api_keys": [
@@ -138,8 +139,11 @@ The important parts are:
 - `ssh_user`: the Linux user Aegis connects as
 - `key_path`: the private key path inside the container
 - `rule_profile`: the command rules this host uses
+- `require_reason`: optional; true by default, so every call must include a one-sentence `reason` argument that is written to the audit log
 - `host_key_fingerprint`: required; Aegis refuses the host until this matches the server's real SHA256 host key
 - `api_keys`: bearer tokens allowed to reach this host endpoint
+
+The `reason` argument must not hold secrets; the gateway logs it as untrusted text and applies the host's `redaction_patterns` when redaction is enabled. Existing installations whose clients send fixed calls without a reason can set `"require_reason": false` on that host config after upgrading; the argument then becomes optional.
 
 Read the real fingerprint out of band, for example from the host console:
 
@@ -289,12 +293,13 @@ A dynamic profile uses the same rule and SSH execution engine, but the MCP tool 
 }
 ```
 
-That profile creates `aegis_ssh_linux-dynamic` with two required arguments:
+That profile creates `aegis_ssh_linux-dynamic` with three required arguments (the `reason` argument is required by default; set `"require_reason": false` to make it optional):
 
 ```json
 {
   "host": "192.168.1.42",
-  "command": "uptime"
+  "command": "uptime",
+  "reason": "Check whether the host is up, because the service alert fired"
 }
 ```
 
@@ -368,6 +373,7 @@ For the deeper threat model, see [`docs/security.md`](docs/security.md).
 
 Host configs can also include:
 
+- `require_reason`: makes the per-call `reason` argument optional (default `true`; set `false` for fixed-call clients)
 - `stealth_mode`: returns a normal-looking fake response for blocked commands
 - `fake_response`: custom response used when `stealth_mode` is enabled
 - `redaction_enabled`: masks matching output before results are returned

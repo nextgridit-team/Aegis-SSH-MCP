@@ -151,10 +151,13 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `actor` — `local-stdio`, or `key:<12 hex>` derived from the SHA-256 of the caller's bearer token; the token itself is never stored
 - `configured_host` — the alias of the host config that served the call, never a caller-supplied target
 - `operation_class` — the validated executable name (for example `uptime`), or `unclassified` when the request failed before parsing
+- `agent_reason` — the caller-supplied claim explaining why the command was sent, when one was provided
 - `decision` — `PASS`, `FAIL`, `ERROR`, `CANCELLED` or `SYSTEM`
 - `duration_ms`, and `exit_code` when a command exited non-zero
 
 The record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
+
+Every host tool takes a `reason` argument: one short sentence about the goal of the command, for example "Check whether the disk is full, because the backup failed". It is required by default, and a call without one (or with an empty one) is refused before any connection is made. Its value is untrusted text recorded as a claim only: it never changes the allow/refuse decision and is never sent to the remote host. Before it is logged it is normalized to one line, capped at 300 characters, with line breaks and control characters flattened to spaces, and written as a JSON string value so it cannot forge a second audit record. When `redaction_enabled` is on, the host's `redaction_patterns` are applied to the reason as well. For existing installations whose clients send fixed calls without a reason, set `"require_reason": false` in that host's config to make the argument optional; the change applies on reload.
 
 ### Caller Isolation and Revocation
 Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every SSE request. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its SSE session was established earlier.

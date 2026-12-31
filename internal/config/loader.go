@@ -52,6 +52,11 @@ type HostConfig struct {
 
 	RuleProfile string `json:"rule_profile"`
 
+	// RequireReason makes the tool's reason argument mandatory.  It defaults
+	// to true when omitted, keeping the audit trail complete for existing
+	// installations until they explicitly opt out for fixed-call clients.
+	RequireReason *bool `json:"require_reason,omitempty"`
+
 	TimeoutSeconds int `json:"timeout_seconds"`
 
 	// MaxOutputBytes bounds how much of each output stream (stdout and stderr)
@@ -130,6 +135,12 @@ func (h *HostConfig) FingerprintFor(host string) (string, error) {
 		"host %q has no pinned host key (add it to pinned_hosts); refusing to connect",
 		host,
 	)
+}
+
+// RequiresReason reports whether every tool call for this host must carry a
+// non-empty reason.  An unset setting defaults to true.
+func (h *HostConfig) RequiresReason() bool {
+	return h.RequireReason == nil || *h.RequireReason
 }
 
 // Validate normalizes defaults and returns an error if any required field is absent.

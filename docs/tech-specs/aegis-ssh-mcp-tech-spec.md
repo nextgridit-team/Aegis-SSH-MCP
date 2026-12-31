@@ -11,13 +11,14 @@ Core flow:
 
 1. Receive an MCP tool call.
 2. Map that tool call to a configured fixed host alias or dynamic profile alias.
-3. Parse the command into executable plus arguments.
-4. Allow limited pipelines through safe text filters for one-shot output shaping.
-5. Reject redirects, chaining, and command substitution.
-6. Validate the parsed command against a rule profile.
-7. Rebuild the argv into a shell-safe normalized command string.
-8. Execute that normalized command over a single SSH session only if validation passed.
-9. Return output and write an audit record.
+3. Read and sanitize the `reason` argument; refuse a missing required reason before any connection.
+4. Parse the command into executable plus arguments.
+5. Allow limited pipelines through safe text filters for one-shot output shaping.
+6. Reject redirects, chaining, and command substitution.
+7. Validate the parsed command against a rule profile.
+8. Rebuild the argv into a shell-safe normalized command string.
+9. Execute that normalized command over a single SSH session only if validation passed.
+10. Return output and write an audit record.
 
 ## Current Architecture
 
@@ -31,6 +32,15 @@ The server exposes:
 Config files can be fixed host configs or dynamic profile configs. Dynamic
 profiles use the same tool-name pattern, but add a required `host` argument to
 the MCP tool schema and copy that value into a temporary execution config.
+
+Every host tool also accepts a `reason` argument: one short sentence about the
+goal of the command. It is required by default and is listed as required in the
+MCP tool schema; a host config with `"require_reason": false` makes it optional
+in both the schema and the handler. A missing or empty required reason is
+refused before any connection is made. The sanitized reason is recorded in the
+audit record as `agent_reason`; it never affects validation and is never sent
+to the SSH host. A config reload rebuilds the tool definition, so a changed
+`require_reason` value shows in `tools/list`.
 
 Primary deployment transport:
 
@@ -128,8 +138,11 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |-- mcp/
 |   |   |-- access.go
 |   |   |-- access_test.go
+|   |   |-- reason.go
 |   |   |-- server.go
 |   |   `-- sse.go
+|   |-- redact/
+|   |   `-- redact.go
 |   |-- rules/
 |   |   |-- engine.go
 |   |   `-- engine_test.go
@@ -235,6 +248,7 @@ Responsibilities:
 - validate required fields
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
+- default `require_reason` to true and allow an explicit false
 - normalize and deduplicate `api_keys`
 - scan the `configs/` directory
 - reject duplicate aliases
@@ -279,6 +293,13 @@ Responsibilities:
 - collect stdout, stderr, exit code
 - apply redaction before returning output
 
+### `internal/redact`
+
+Responsibilities:
+
+- apply host `redaction_patterns` regex substitutions to output and to the
+  logged `agent_reason`, skipping invalid patterns
+
 ### `internal/audit`
 
 Responsibilities:
@@ -286,6 +307,8 @@ Responsibilities:
 - emit structured JSON audit logs to `stderr`
 - serialize concurrent writes safely
 - log command and system events
+- normalize the untrusted `agent_reason` to one bounded, control-free line; it
+  is stored as a claim and never used to make a decision
 
 ### `internal/mcp`
 
@@ -305,6 +328,9 @@ Key files:
   - host access index building
   - host-scoped access context helpers
   - alias visibility helpers
+- `reason.go`
+  - `reason` argument schema option and refusal message
+  - untrusted reason extraction, normalization and host redaction
 - `server.go`
   - tool registration
   - config reload handling
@@ -332,6 +358,7 @@ Host config schema:
   "key_path": "/keys/my-server.pem",
   "password": "",
   "rule_profile": "readonly-safe",
+  "require_reason": true,
   "timeout_seconds": 30,
   "stealth_mode": false,
   "fake_response": "",
@@ -356,6 +383,7 @@ Dynamic profile schema:
   "key_path": "/keys/linux-dynamic.pem",
   "password": "",
   "rule_profile": "readonly-safe",
+  "require_reason": true,
   "timeout_seconds": 30,
   "stealth_mode": false,
   "fake_response": "",
@@ -379,6 +407,7 @@ Notes:
 - `host_ip` is required for `host` configs and omitted for `dynamic` configs
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
+- `require_reason` defaults to true; a missing or empty `reason` argument is refused before any connection, and `false` makes the argument optional for fixed-call clients
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
 - `api_keys` are effectively required for HTTPS SSE access because SSE startup requires at least one configured token somewhere in the config set
@@ -500,6 +529,7 @@ Important implementation detail:
 - a normalized shell-safe command is executed instead
 - command validation occurs before any SSH connection attempt
 - host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for SSE sessions
+- the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback

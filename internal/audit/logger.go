@@ -19,8 +19,10 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Entry is the canonical audit record.  Request-scoped entries always carry a
@@ -43,6 +45,10 @@ type Entry struct {
 	Decision string `json:"decision"`
 	// Reason is a short, non-sensitive explanation for a non-PASS decision.
 	Reason string `json:"reason,omitempty"`
+	// AgentReason is the caller-supplied claim explaining why the command was
+	// sent.  It is untrusted text sanitized to one line of at most 300
+	// characters and never influences a decision.
+	AgentReason string `json:"agent_reason,omitempty"`
 	// ExitCode is the remote command exit status for executed commands.
 	ExitCode   int   `json:"exit_code,omitempty"`
 	DurationMs int64 `json:"duration_ms"`
@@ -132,6 +138,38 @@ func Reason(reason string) string {
 		reason = reason[:maxReasonLength] + " ...[truncated]"
 	}
 	return reason
+}
+
+// AgentReason normalizes a caller-supplied reason for the audit record.  It
+// is untrusted text: control characters and line breaks are collapsed to
+// spaces, white space is normalized, and the result is capped at
+// maxReasonLength characters.  The value is only a recorded claim; it never
+// affects command validation or execution.
+func AgentReason(reason string) string {
+	var b strings.Builder
+	visible := 0
+	pendingSpace := false
+
+	for _, r := range reason {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.IsSpace(r) {
+			pendingSpace = b.Len() > 0
+			continue
+		}
+		if pendingSpace {
+			if visible >= maxReasonLength {
+				break
+			}
+			b.WriteByte(' ')
+			visible++
+			pendingSpace = false
+		}
+		if visible >= maxReasonLength {
+			break
+		}
+		b.WriteRune(r)
+		visible++
+	}
+	return strings.TrimRight(b.String(), " ")
 }
 
 // ActorID derives a stable, non-reversible caller label from a bearer token.

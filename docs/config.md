@@ -17,6 +17,7 @@ Each host config tells Aegis:
 - which machine to connect to, or whether the tool call must provide the host
 - which SSH credential method to use
 - which rule profile to enforce
+- whether every tool call must explain why a command is sent
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
 - whether returned output should be redacted
@@ -92,7 +93,7 @@ Dynamic SSH profile example:
 }
 ```
 
-This creates a tool named `aegis_ssh_linux-dynamic` that accepts both `host` and `command`. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
+This creates a tool named `aegis_ssh_linux-dynamic` that accepts `host`, `command` and, by default, a `reason` argument. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
 
 Password-based SSH example:
 
@@ -302,6 +303,26 @@ If the rule profile does not exist, commands for that host will not validate cor
 See also:
 
 - [docs/rules.md](rules.md)
+
+### `require_reason`
+
+Optional.
+
+Default:
+
+```json
+true
+```
+
+When true, every `aegis_ssh_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks and control characters flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
+
+Example:
+
+```json
+"require_reason": false
+```
+
+Set this for existing installations whose clients send fixed calls that cannot add the `reason` argument. The argument becomes optional in the tool schema and calls without it proceed. A changed value takes effect after the config reload and updates the tool schema.
 
 ### `timeout_seconds`
 
@@ -610,12 +631,13 @@ For a dynamic config, the endpoint still follows the config alias:
 http://localhost:8443/mcp/linux-dynamic/sse
 ```
 
-The dynamic tool call includes the target host:
+The dynamic tool call includes the target host and a reason:
 
 ```json
 {
   "host": "192.168.1.42",
-  "command": "uptime"
+  "command": "uptime",
+  "reason": "Check whether the host is up, because the service alert fired"
 }
 ```
 

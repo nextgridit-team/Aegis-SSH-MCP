@@ -17,11 +17,11 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/redact"
 
 	gossh "golang.org/x/crypto/ssh"
 )
@@ -137,8 +137,8 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 
 	// ── Output redaction ────────────────────────────────────────────────────
 	if cfg.RedactionEnabled && len(cfg.RedactionPatterns) > 0 {
-		stdout = applyRedaction(stdout, cfg.RedactionPatterns)
-		stderr = applyRedaction(stderr, cfg.RedactionPatterns)
+		stdout = redact.Apply(stdout, cfg.RedactionPatterns)
+		stderr = redact.Apply(stderr, cfg.RedactionPatterns)
 	}
 
 	return &Result{
@@ -263,23 +263,4 @@ func buildHostKeyCallback(fingerprint string) (gossh.HostKeyCallback, error) {
 		}
 		return nil
 	}, nil
-}
-
-// applyRedaction applies each pattern as a regex substitution, replacing any
-// match with "[REDACTED]".  Invalid patterns are silently skipped so a bad
-// pattern doesn't break command execution — it only leaks data, which is
-// always logged as a warning during engine startup.
-func applyRedaction(text string, patterns []string) string {
-	var sb strings.Builder
-	sb.WriteString(text)
-	result := sb.String()
-
-	for _, raw := range patterns {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			continue
-		}
-		result = re.ReplaceAllString(result, "[REDACTED]")
-	}
-	return result
 }
