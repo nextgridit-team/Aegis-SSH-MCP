@@ -46,7 +46,7 @@ Docker socket access is root-equivalent: a member of the `docker` group can star
 - Read-only Compose commands: `docker compose ps|logs|config|version|ls` and `docker-compose ps|logs|config|version`, with optional `-f`/`--file`, `-p`/`--project-name` and `--project-directory` project selection before the subcommand.
 - Docker unit service control: `systemctl start|stop|restart|status|enable|disable|reload docker` (or `docker.service`).
 
-`docker-ops` refuses commands that create or enter containers, copy files between containers and the host, build images, manage plugins, deploy Swarm services or stacks, or select another Docker daemon (`-H`, `--host`, `--context`, `--config` and short forms), whether those options come before or after a subcommand. Mount, volume, device, capability, namespace and privileged options are also refused.
+`docker-ops` refuses commands that create or enter containers, copy files between containers and the host, build images, manage plugins, deploy Swarm services or stacks, or select another Docker daemon (`-H`, `--host`, `--context`, `--config` and short forms), whether those options come before or after a subcommand. Mount, volume, device, capability, namespace and privileged options are also refused, as are options that write rendered output or checkpoint data to a path.
 
 If an operator needs an action this profile now refuses, such as `docker run`, `docker exec` or `docker compose up`, do not widen the bundled profile for every host. Run the action directly on the host as an operator, or add a separate custom rule profile in `rules/` that allows only the exact commands that host needs, keeping in mind that Docker group access is root-equivalent.
 
