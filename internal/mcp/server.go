@@ -250,12 +250,13 @@ func (a *AegisServer) reloadRules() {
 
 // registerIntrospectionTool adds an aegis_status tool for health checks and debugging.
 func (a *AegisServer) registerIntrospectionTool() {
-	tool := mcp.NewTool(
-		"aegis_status",
+	toolOptions := []mcp.ToolOption{
 		mcp.WithDescription(
 			"[Aegis] Returns the current status of the Aegis-SSH-MCP gateway: number of registered hosts, active rule profiles, and server uptime. No SSH connection is made.",
 		),
-	)
+	}
+	toolOptions = append(toolOptions, statusToolAnnotationOptions()...)
+	tool := mcp.NewTool("aegis_status", toolOptions...)
 
 	start := time.Now()
 	a.mcpSrv.AddTool(tool, func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -306,7 +307,7 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			a.logger.Log(entry)
 		}
 
-		rawCommand, _ := req.Params.Arguments["command"].(string)
+		rawCommand, _ := req.GetArguments()["command"].(string)
 		rawCommand = strings.TrimSpace(rawCommand)
 		if rawCommand == "" {
 			logDecision(audit.Entry{
@@ -412,7 +413,7 @@ func executionConfigForRequest(cfg *config.HostConfig, req mcp.CallToolRequest) 
 		return &execCfg, execCfg.HostIP, nil
 	}
 
-	rawHost, _ := req.Params.Arguments["host"].(string)
+	rawHost, _ := req.GetArguments()["host"].(string)
 	targetHost := strings.TrimSpace(rawHost)
 	if targetHost == "" {
 		return nil, "", fmt.Errorf("'host' parameter must be a non-empty string")

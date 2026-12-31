@@ -32,6 +32,14 @@ Config files can be fixed host configs or dynamic profile configs. Dynamic
 profiles use the same tool-name pattern, but add a required `host` argument to
 the MCP tool schema and copy that value into a temporary execution config.
 
+Tool metadata is explicit and pinned by tests:
+
+- `initialize` advertises `capabilities.tools.listChanged: true`
+- every tool carries annotations
+- `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
+- host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`
+- `tools/list` sends each input schema with `required` present, empty for `aegis_status`
+
 Primary deployment transport:
 
 - `HTTPS`
@@ -314,6 +322,8 @@ Key files:
   - status tool
   - command execution handlers
   - hook registration for filtered `tools/list`
+- `tool_annotations.go`
+  - explicit MCP risk annotations for the status and host command tools
 - `sse.go`
   - HTTPS listener setup
   - per-host endpoint routing

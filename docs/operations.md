@@ -342,8 +342,15 @@ remove bind-mounted configs, keys or rules.
 
 ## Compatibility notes
 
-- **MCP protocol**: `2024-11-05`, tools capability. stdio is the default
-  transport; SSE is opt-in with `AEGIS_TRANSPORT=sse`.
+- **MCP protocol**: `2024-11-05`, tools capability with
+  `tools.listChanged: true`. stdio is the default transport; SSE is opt-in with
+  `AEGIS_TRANSPORT=sse`.
+- **MCP tool metadata**: `tools/list` sends an `annotations` object on every
+  tool and `required` on every input schema. `aegis_status` is marked read-only
+  (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
+  `openWorldHint: false`); host command tools are marked `readOnlyHint: false`,
+  `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`.
+  Clients that compare raw tool metadata should expect those fields.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
   maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
