@@ -15,21 +15,21 @@
     "^arp$"
   ],
   "whitelist_regex": [
-    "^ip\\s+(addr(\\s+show)?|route(\\s+(show|get))?|link(\\s+show)?|neigh(\\s+show)?)(\\s+.*)?$",
-    "^ss(\\s|$)",
-    "^netstat(\\s|$)",
-    "^ping6?(\\s|$)",
-    "^traceroute(\\s|$)",
-    "^tracepath(\\s|$)",
-    "^dig(\\s|$)",
-    "^nslookup(\\s|$)",
+    "^ip\\s+(addr(\\s+(show|list)(\\s+.*)?)?|route(\\s+(show|list|get)(\\s+.*)?)?|link(\\s+(show|list)(\\s+.*)?)?|neigh(\\s+(show|list)(\\s+.*)?)?)$",
+    "^ss(\\s+.*)?$",
+    "^netstat(\\s+.*)?$",
+    "^ping6?(\\s+.*)?$",
+    "^traceroute(\\s+.*)?$",
+    "^tracepath(\\s+.*)?$",
+    "^dig(\\s+.*)?$",
+    "^nslookup(\\s+.*)?$",
     "^host\\s+\\S+(\\s+.*)?$",
-    "^ethtool\\s+((-i|-k|-S|-g|-c)\\s+)?\\S+(\\s|$)",
-    "^arp(\\s|$)"
+    "^ethtool\\s+((-i|-k|-S|-g|-c)\\s+)?[A-Za-z0-9_.:-]+$",
+    "^arp(\\s+.*)?$"
   ],
   "blacklist_regex": [
-    "^ip\\s+(addr|route|link|neigh)\\s+(add|del|delete|replace|flush|set)(\\s|$)",
-    "^arp\\s+-(s|d)(\\s|$)",
+    "^ip\\s+(addr|route|link|neigh)\\s+(add|del|delete|replace|flush|set|change|append|prepend)(\\s|$)",
+    "^arp\\s+-[a-z]*[sdf][a-z]*(\\s|$)",
     ";",
     "&&",
     "\\|\\|",

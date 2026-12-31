@@ -15,17 +15,17 @@
     "(^|\\s)(install|remove|purge|upgrade|update|dist-upgrade|full-upgrade|autoremove|autoclean|clean|download|reinstall|downgrade|erase|addrepo|refresh|dup)(\\s|$)"
   ],
   "whitelist_regex": [
-    "^apt\\s+(list\\s+--installed|list\\s+--upgradable|show\\s+\\S+)(\\s|$)",
+    "^apt\\s+(list\\s+--installed|list\\s+--upgradable|show\\s+\\S+)$",
     "^apt-cache\\s+(policy|show|search|madison)(\\s+.*)?$",
-    "^dpkg\\s+(-l|--list)(\\s|$)",
-    "^dpkg\\s+(-s|--status)\\s+\\S+(\\s|$)",
-    "^rpm\\s+(-qa)(\\s|$)",
-    "^rpm\\s+(-qi|-qf)\\s+\\S+(\\s|$)",
-    "^yum\\s+(list\\s+installed|info\\s+\\S+|repolist)(\\s|$)",
-    "^dnf\\s+(list\\s+installed|info\\s+\\S+|repolist)(\\s|$)",
+    "^dpkg\\s+(-l|--list)(\\s+\\S+)*$",
+    "^dpkg\\s+(-s|--status)\\s+\\S+$",
+    "^rpm\\s+-qa(\\s+.*)?$",
+    "^rpm\\s+(-qi|-qf)\\s+\\S+$",
+    "^yum\\s+(list\\s+installed|info\\s+\\S+|repolist)(\\s+.*)?$",
+    "^dnf\\s+(list\\s+installed|info\\s+\\S+|repolist)(\\s+.*)?$",
     "^apk\\s+(info|policy)(\\s+.*)?$",
     "^zypper\\s+(search|info|repos)(\\s+.*)?$",
-    "^pacman\\s+(-Q|-Qi\\s+\\S+|-Ql\\s+\\S+)(\\s|$)"
+    "^pacman\\s+(-Q(\\s+\\S+)*|-Qi\\s+\\S+|-Ql\\s+\\S+)$"
   ],
   "blacklist_regex": [
     ";",

@@ -11,12 +11,10 @@
     "^find$"
   ],
   "arguments_blacklist_regex": [
-    "(^|\\s)-exec(\\s|$)",
-    "(^|\\s)-delete(\\s|$)",
-    "(^|\\s)-ok(\\s|$)"
+    "(^|\\s)-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)(\\s|=|$)"
   ],
   "whitelist_regex": [
-    "^journalctl(\\s|$)",
+    "^journalctl(\\s+.*)?$",
     "^tail\\s+(-n\\s+\\d+\\s+)?/var/log/\\S+$",
     "^head\\s+(-n\\s+\\d+\\s+)?/var/log/\\S+$",
     "^grep\\s+.*\\s+/var/log/\\S+$",
@@ -27,6 +25,7 @@
   ],
   "blacklist_regex": [
     "^journalctl(\\s+.*)?\\s(-f|--follow|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(\\s|$)",
+    "^z?grep(\\s+.*)?\\s(-f|--file)(=|\\s|$)",
     ";",
     "&&",
     "\\|\\|",

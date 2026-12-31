@@ -15,19 +15,19 @@
     "^top$"
   ],
   "whitelist_regex": [
-    "^docker\\s+(ps|images|stats|logs|inspect|info|version|network\\s+ls|volume\\s+ls)",
-    "^docker\\s+compose\\s+(ps|logs|config)",
-    "^systemctl\\s+(status|is-active|is-enabled)\\s+",
-    "^journalctl\\s+",
-    "^df\\b",
-    "^free\\b",
-    "^uptime\\b",
-    "^uname\\b",
-    "^hostname\\b",
-    "^date\\b",
-    "^ls\\s+",
-    "^cat\\s+/var/log/",
-    "^top\\s+-b\\s+-n\\s+1"
+    "^docker\\s+(ps|images|stats|logs|inspect|info|version|network\\s+ls|volume\\s+ls)(\\s+.*)?$",
+    "^docker\\s+compose\\s+(ps|logs|config)(\\s+.*)?$",
+    "^systemctl\\s+(status|is-active|is-enabled)\\s+\\S+(\\s+.*)?$",
+    "^journalctl\\s+\\S+(\\s+.*)?$",
+    "^df(\\s+.*)?$",
+    "^free(\\s+.*)?$",
+    "^uptime(\\s+.*)?$",
+    "^uname(\\s+--?[A-Za-z][A-Za-z0-9-]*)*$",
+    "^hostname(\\s+(-[aAdfhisIyV]+|--(alias|all-fqdns|domain|fqdn|long|ip-address|all-ip-addresses|short|yp|nis|help|version)))*$",
+    "^date(\\s+(?:-u|--utc|-R|--rfc-email|--rfc-3339=\\S+|-I[A-Za-z0-9-]*|--iso-8601(?:=\\S+)?|--help|--version|\\+[^\\s']*|'\\+[^']*'|--date=\\S+|'--date=[^']*'|(?:-d|--date)\\s+(?:\\S+|'[^']*')))*$",
+    "^ls\\s+\\S+(\\s+.*)?$",
+    "^cat\\s+/var/log/\\S+$",
+    "^top\\s+-b\\s+-n\\s+1$"
   ],
   "blacklist_regex": [
     "rm\\s",

@@ -1,0 +1,801 @@
+package rules
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aegis-ssh-mcp/internal/command"
+)
+
+type bundledProfileCase struct {
+	allowed []string
+	refused []string
+}
+
+var bundledProfileCases = map[string]bundledProfileCase{
+	"debian-readonly.json": {
+		allowed: []string{
+			"apt list --installed",
+			"apt list --upgradable",
+			"apt show nginx",
+			"apt-cache policy nginx",
+			"dpkg -l",
+			"dpkg -l nginx",
+			"dpkg -s nginx",
+			"systemctl status nginx",
+			"systemctl list-units --type=service",
+			"service nginx status",
+			"journalctl -u nginx -n 50",
+			"hostnamectl status",
+			"hostnamectl status --static",
+			"timedatectl status",
+			"lsb_release -a",
+			"ls -l /var/log",
+			"cat /etc/os-release",
+			"cat /var/log/syslog",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+		},
+		refused: []string{
+			"apt install nginx",
+			"apt list --installed extra",
+			"cat /var/log/../../etc/passwd",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /etc/os-release /etc/passwd",
+			"cat /etc/passwd",
+			"cat /var/log/..",
+			"hostname newname",
+			"hostname -F /etc/hostname",
+			"service nginx status extra",
+			"dpkg -s nginx extra",
+			"dpkg --status=nginx",
+			"journalctl -f",
+			"systemctl restart nginx",
+			"uname newname",
+			"whoami extra",
+		},
+	},
+	"debian-ops.json": {
+		allowed: []string{
+			"apt update",
+			"apt install nginx",
+			"apt-get install nginx",
+			"apt-cache show nginx",
+			"dpkg -l",
+			"dpkg -s nginx",
+			"systemctl restart nginx",
+			"systemctl status nginx",
+			"systemctl enable nginx",
+			"service nginx restart",
+			"journalctl -u nginx -n 100",
+			"hostnamectl status",
+			"timedatectl status",
+			"lsb_release -a",
+			"ls -l /var/log/jellyfin",
+			"cat /etc/os-release",
+			"cat /var/log/syslog",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+		},
+		refused: []string{
+			"cat /var/log/syslog /etc/passwd",
+			"cat /var/log/../../etc/passwd",
+			"cat /etc/os-release /etc/passwd",
+			"hostname newname",
+			"service nginx restart extra",
+			"dpkg --status=nginx",
+			"apt install nginx --allow-downgrades",
+			"apt full-upgrade",
+			"journalctl -f",
+			"systemctl halt",
+			"whoami extra",
+		},
+	},
+	"logs-readonly.json": {
+		allowed: []string{
+			"journalctl -u nginx -n 50",
+			"journalctl --no-pager -u nginx",
+			"tail -n 50 /var/log/syslog",
+			"tail /var/log/syslog",
+			"head -n 20 /var/log/syslog",
+			"grep error /var/log/syslog",
+			"zgrep error /var/log/syslog.gz",
+			"ls /var/log",
+			"ls -lh /var/log/nginx",
+			"cat /var/log/syslog",
+			"find /var/log -maxdepth 2 -type f",
+		},
+		refused: []string{
+			"cat /var/log/../../etc/passwd",
+			"tail /var/log/../auth.log",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /etc/passwd",
+			"cat /var/log/..",
+			"tail --lines=5 /var/log/syslog",
+			"head -n=5 /var/log/syslog",
+			"tail -n 50 /var/log/syslog extra",
+			"ls -lh /etc",
+			"find /var/log -maxdepth 1 -exec cat /etc/passwd",
+			"find /var/log -maxdepth 1 -execdir cat '{}'",
+			"find /var/log -maxdepth 1 -delete",
+			"find /var/log -maxdepth=1",
+			"grep --file=/etc/passwd error /var/log/syslog",
+			"grep -f /etc/passwd error /var/log/syslog",
+			"journalctl -f",
+		},
+	},
+	"readonly-safe.json": {
+		allowed: []string{
+			"ls -la /var/log",
+			"cat /etc/os-release",
+			"cat /etc/hosts",
+			"cat /proc/cpuinfo",
+			"df -h",
+			"free -m",
+			"uptime",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"date",
+			"date +%s",
+			"date -u",
+			"date -d 2020-01-01 +%Y",
+			"id",
+			"whoami",
+			"ps aux",
+			"netstat -tulpn",
+			"ss -tulpn",
+			"ip addr",
+			"ip addr show",
+			"ip route show",
+			"ip route get 1.1.1.1",
+			"ip link show",
+			"ip neigh show",
+			"lsmem",
+			"lsblk -f",
+			"lspci -nn",
+			"dmidecode",
+			"systemctl status nginx",
+			"systemctl list-units",
+			"journalctl -n 20",
+			"top -b -n 1",
+			"vmstat 1 5",
+			"iostat -x",
+			"dmesg -T",
+			"env",
+			"printenv",
+			"printenv PATH",
+		},
+		refused: []string{
+			"cat /etc/os-release /etc/passwd",
+			"cat /etc/passwd",
+			"cat /etc/../etc/passwd",
+			"cat /proc/cpuinfo /etc/passwd",
+			"hostname newname",
+			"hostname -F /etc/hostname",
+			"date -s 2020-01-01",
+			"date 010100002025",
+			"env cat /etc/passwd",
+			"env --ignore-environment cat /etc/passwd",
+			"ip link set eth0 down",
+			"ip addr add 192.0.2.1/24 dev eth0",
+			"ip route del default",
+			"dmesg -c",
+			"dmesg --clear",
+			"whoami extra",
+			"top -b -n 1 -d 1",
+			"systemctl restart nginx",
+			"snap list",
+		},
+	},
+	"docker-readonly.json": {
+		allowed: []string{
+			"docker ps",
+			"docker ps -a",
+			"docker images",
+			"docker logs --tail 50 web",
+			"docker inspect web",
+			"docker info",
+			"docker version",
+			"docker network ls",
+			"docker volume ls",
+			"docker compose ps",
+			"docker compose logs web",
+			"docker compose config",
+			"systemctl status docker",
+			"systemctl is-active docker",
+			"journalctl -u docker -n 50",
+			"df -h",
+			"free -m",
+			"uptime",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"date",
+			"date +%s",
+			"ls /var/log",
+			"cat /var/log/syslog",
+			"top -b -n 1",
+		},
+		refused: []string{
+			"docker run --rm alpine sh",
+			"docker exec web sh",
+			"docker rm web",
+			"docker rmi alpine",
+			"docker compose up",
+			"docker compose --file=x ps",
+			"cat /var/log/../../etc/passwd",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /etc/passwd",
+			"cat /var/log/..",
+			"hostname newname",
+			"date -s 2020-01-01",
+			"ls",
+			"systemctl status",
+			"top -b -n 1 -d 1",
+		},
+	},
+	"kubernetes-readonly.json": {
+		allowed: []string{
+			"kubectl get pods",
+			"kubectl get pods -o wide",
+			"kubectl describe pod web",
+			"kubectl logs web",
+			"kubectl top pods",
+			"kubectl version --client",
+			"kubectl cluster-info",
+			"kubectl api-resources",
+			"kubectl api-versions",
+			"kubectl config current-context",
+			"kubectl config get-contexts",
+			"kubectl get pods --field-selector=status.phase=Running",
+		},
+		refused: []string{
+			"kubectl delete pod web",
+			"kubectl exec web -- sh",
+			"kubectl apply -f manifest.yaml",
+			"kubectl config use-context other",
+			"kubectl get",
+			"kubectl get pods --filename=../secret.yaml",
+			"kubectl logs ../secret",
+		},
+	},
+	"network-diagnostics.json": {
+		allowed: []string{
+			"ip addr",
+			"ip addr show",
+			"ip addr show dev eth0",
+			"ip route",
+			"ip route show",
+			"ip route get 1.1.1.1",
+			"ip link show",
+			"ip neigh show",
+			"ss -tulpn",
+			"netstat -tulpn",
+			"ping example.com",
+			"ping6 example.com",
+			"traceroute example.com",
+			"tracepath example.com",
+			"dig example.com",
+			"nslookup example.com",
+			"host example.com",
+			"ethtool -i eth0",
+			"ethtool eth0",
+			"arp -a",
+			"arp -n",
+		},
+		refused: []string{
+			"ip link set eth0 down",
+			"ip addr add 192.0.2.1/24 dev eth0",
+			"ip route del default",
+			"ip route change default via 192.0.2.1",
+			"ip addr show dev ../bad",
+			"arp -s 192.0.2.1 aa:bb:cc:dd:ee:ff",
+			"arp -d 192.0.2.1",
+			"arp -f /etc/ethers",
+			"ethtool -i eth0 extra",
+			"ethtool --driver=eth0",
+			"host",
+		},
+	},
+	"package-readonly.json": {
+		allowed: []string{
+			"apt list --installed",
+			"apt list --upgradable",
+			"apt show nginx",
+			"apt-cache policy nginx",
+			"dpkg -l",
+			"dpkg -l nginx",
+			"dpkg -s nginx",
+			"rpm -qa",
+			"rpm -qa --qf",
+			"rpm -qi bash",
+			"rpm -qf /bin/bash",
+			"yum list installed",
+			"yum info bash",
+			"yum repolist",
+			"dnf list installed",
+			"dnf info bash",
+			"dnf repolist",
+			"apk info",
+			"zypper search nginx",
+			"pacman -Q",
+			"pacman -Qi bash",
+			"pacman -Ql bash",
+		},
+		refused: []string{
+			"apt install nginx",
+			"apt list --installed extra",
+			"dpkg -s nginx extra",
+			"dpkg --status=nginx",
+			"rpm -q bash",
+			"rpm -qi bash extra",
+			"dnf install nginx",
+			"pacman -S bash",
+			"pacman -Qi",
+			"apt-cache policy nginx ../secret",
+		},
+	},
+	"proxmox-readonly.json": {
+		allowed: []string{
+			"pveversion",
+			"pveversion -v",
+			"pvesh get /nodes",
+			"pvesh ls /nodes/pve/qemu",
+			"pvecm status",
+			"pvecm nodes",
+			"qm list",
+			"qm status 101",
+			"qm config 101",
+			"pct list",
+			"pct status 101",
+			"pct config 101",
+			"pvesm status",
+			"pvesm list local",
+			"systemctl status pveproxy",
+			"journalctl -u pveproxy -n 50",
+			"hostnamectl status",
+			"timedatectl status",
+			"ls /var/log",
+			"cat /etc/os-release",
+			"cat /etc/pve/corosync.conf",
+			"cat /var/log/syslog",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+		},
+		refused: []string{
+			"qm start 101",
+			"pct start 101",
+			"pvesh set /nodes/pve/qemu/101/config",
+			"pvesh get /nodes/../etc/passwd",
+			"cat /var/log/../../etc/passwd",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /etc/os-release /etc/passwd",
+			"cat /etc/pve/corosync.conf extra",
+			"hostname newname",
+			"systemctl restart pveproxy",
+			"service pveproxy status",
+		},
+	},
+	"proxmox-ops.json": {
+		allowed: []string{
+			"pveversion",
+			"pvesh get /nodes",
+			"pvesh ls /nodes",
+			"pvecm status",
+			"qm list",
+			"qm status 101",
+			"qm config 101",
+			"qm start 101",
+			"qm shutdown 101",
+			"pct list",
+			"pct start 101",
+			"pvesm status",
+			"pvesm list local",
+			"systemctl restart pveproxy",
+			"systemctl status pveproxy",
+			"journalctl -u pveproxy -n 50",
+			"hostnamectl status",
+			"timedatectl status",
+			"ls /var/log",
+			"cat /etc/os-release",
+			"cat /etc/pve/corosync.conf",
+			"cat /var/log/syslog",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+		},
+		refused: []string{
+			"qm destroy 101",
+			"pct destroy 101",
+			"pvesh set /nodes",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /var/log/../../etc/passwd",
+			"cat /etc/os-release /etc/passwd",
+			"cat /etc/pve/corosync.conf extra",
+			"hostname newname",
+			"systemctl restart pveproxy extra",
+		},
+	},
+	"rhel-readonly.json": {
+		allowed: []string{
+			"dnf repolist",
+			"dnf check-update",
+			"dnf info bash",
+			"dnf list installed",
+			"yum repolist",
+			"rpm -qa",
+			"rpm -qi bash",
+			"rpm -qf /bin/bash",
+			"systemctl status sshd",
+			"service sshd status",
+			"journalctl -u sshd -n 50",
+			"hostnamectl status",
+			"timedatectl status",
+			"ls -l /var/log",
+			"cat /etc/os-release",
+			"cat /etc/redhat-release",
+			"cat /var/log/messages",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+			"sestatus",
+			"getenforce",
+		},
+		refused: []string{
+			"dnf install nginx",
+			"yum install nginx",
+			"rpm -qi bash extra",
+			"cat /var/log/messages /etc/passwd",
+			"cat /var/log/../../etc/passwd",
+			"cat /etc/redhat-release /etc/passwd",
+			"hostname newname",
+			"systemctl restart sshd",
+			"service sshd status extra",
+			"getenforce extra",
+		},
+	},
+	"rhel-ops.json": {
+		allowed: []string{
+			"dnf install nginx",
+			"dnf update",
+			"dnf remove nginx",
+			"yum install nginx",
+			"rpm -qa",
+			"rpm -qi bash",
+			"systemctl restart sshd",
+			"systemctl status sshd",
+			"service sshd restart",
+			"journalctl -u sshd -n 50",
+			"hostnamectl status",
+			"timedatectl status",
+			"ls /var/log",
+			"cat /etc/os-release",
+			"cat /etc/redhat-release",
+			"cat /var/log/messages",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+			"sestatus",
+			"getenforce",
+		},
+		refused: []string{
+			"dnf distro-sync",
+			"dnf shell",
+			"cat /var/log/messages /etc/passwd",
+			"cat /var/log/../../etc/passwd",
+			"cat /etc/redhat-release /etc/passwd",
+			"hostname newname",
+			"systemctl reboot",
+			"service sshd restart extra",
+			"getenforce extra",
+		},
+	},
+	"systemd-ops.json": {
+		allowed: []string{
+			"systemctl status nginx",
+			"systemctl show nginx",
+			"systemctl cat nginx",
+			"systemctl is-active nginx",
+			"systemctl is-enabled nginx",
+			"systemctl list-units --type=service",
+			"systemctl list-unit-files",
+			"systemctl restart nginx",
+			"systemctl start nginx",
+			"systemctl stop nginx",
+			"systemctl enable nginx",
+			"systemctl disable nginx",
+			"journalctl -u nginx -n 50",
+		},
+		refused: []string{
+			"systemctl reboot",
+			"systemctl poweroff",
+			"systemctl halt",
+			"systemctl mask nginx",
+			"systemctl restart",
+			"journalctl -f",
+			"journalctl --vacuum-time=1d",
+			"journalctl --vacuum-size=1G",
+		},
+	},
+	"ubuntu-readonly.json": {
+		allowed: []string{
+			"apt list --installed",
+			"apt show nginx",
+			"apt-cache policy nginx",
+			"dpkg -l",
+			"dpkg -s nginx",
+			"snap list",
+			"snap services",
+			"snap changes",
+			"snap version",
+			"snap info nginx",
+			"snap connections nginx",
+			"snap logs nginx",
+			"snap tasks nginx",
+			"systemctl status snapd",
+			"service snapd status",
+			"journalctl -u snapd -n 20",
+			"hostnamectl status",
+			"timedatectl status",
+			"lsb_release -a",
+			"ls /var/log",
+			"cat /etc/os-release",
+			"cat /etc/lsb-release",
+			"cat /var/log/syslog",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+		},
+		refused: []string{
+			"snap install nginx",
+			"snap restart lxd",
+			"apt install nginx",
+			"cat /var/log/../../etc/passwd",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /etc/lsb-release /etc/passwd",
+			"hostname newname",
+			"systemctl restart snapd",
+			"apt list --installed extra",
+			"dpkg --status=nginx",
+		},
+	},
+	"ubuntu-ops.json": {
+		allowed: []string{
+			"apt update",
+			"apt install nginx",
+			"apt-get install nginx",
+			"apt-cache show nginx",
+			"dpkg -l",
+			"dpkg -s nginx",
+			"snap install nginx",
+			"snap restart lxd",
+			"snap list",
+			"snap info nginx",
+			"systemctl restart snapd",
+			"systemctl status snapd",
+			"service snapd restart",
+			"journalctl -u snapd -n 20",
+			"hostnamectl status",
+			"timedatectl status",
+			"lsb_release -a",
+			"ls /var/log",
+			"cat /etc/os-release",
+			"cat /etc/lsb-release",
+			"cat /var/log/syslog",
+			"uname -a",
+			"hostname",
+			"hostname -f",
+			"df -h",
+			"free -m",
+			"uptime",
+			"id",
+			"whoami",
+		},
+		refused: []string{
+			"apt install nginx --allow-downgrades",
+			"apt full-upgrade",
+			"cat /var/log/syslog /etc/passwd",
+			"cat /var/log/../../etc/passwd",
+			"cat /etc/lsb-release /etc/passwd",
+			"hostname newname",
+			"systemctl reboot",
+			"service snapd restart extra",
+			"snap install",
+			"dpkg --status=nginx",
+		},
+	},
+	"docker-ops.json": {
+		allowed: []string{
+			"docker ps",
+			"docker ps -a",
+			"docker inspect web",
+			"docker logs --tail 50 web",
+			"docker start web",
+			"docker stop web",
+			"docker restart web",
+			"docker container ls",
+			"docker image ls",
+			"docker network inspect bridge",
+			"docker volume ls",
+			"docker system df",
+			"docker compose ps",
+			"docker compose -f compose.yml ps",
+			"docker compose --project-name demo logs web",
+			"docker-compose ps",
+			"systemctl restart docker",
+			"systemctl status docker.service",
+		},
+		refused: []string{
+			"docker run --rm alpine sh",
+			"docker run --privileged alpine sh",
+			"docker exec web sh",
+			"docker compose up",
+			"docker compose run web sh",
+			"docker volume create --opt device=/",
+			"docker -H tcp://example.com ps",
+			"docker compose -f ../secret.yml ps",
+			"systemctl restart docker extra",
+			"systemctl restart docker.socket",
+		},
+	},
+}
+
+func TestBundledProfilesAllowAndRefuseCommands(t *testing.T) {
+	t.Parallel()
+
+	rulesDir := filepath.Join("..", "..", "rules")
+	engine, err := NewEngine(rulesDir)
+	if err != nil {
+		t.Fatalf("load bundled profiles: %v", err)
+	}
+
+	entries, err := os.ReadDir(rulesDir)
+	if err != nil {
+		t.Fatalf("read rules directory: %v", err)
+	}
+
+	covered := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		tc, ok := bundledProfileCases[entry.Name()]
+		if !ok {
+			t.Fatalf("missing bundled profile cases for %s", entry.Name())
+		}
+		covered++
+		profile, profileName := loadBundledProfileName(t, filepath.Join(rulesDir, entry.Name()))
+
+		for i, raw := range tc.allowed {
+			t.Run(fmt.Sprintf("%s/allowed/%d", profile, i), func(t *testing.T) {
+				expectBundledAllowed(t, engine, profileName, raw)
+			})
+		}
+		for i, raw := range tc.refused {
+			t.Run(fmt.Sprintf("%s/refused/%d", profile, i), func(t *testing.T) {
+				expectBundledRefused(t, engine, profileName, raw)
+			})
+		}
+	}
+	if covered != len(bundledProfileCases) {
+		t.Fatalf("covered %d rule files, table has %d entries", covered, len(bundledProfileCases))
+	}
+}
+
+func TestBundledProfileWhitelistPatternsAreAnchored(t *testing.T) {
+	t.Parallel()
+
+	rulesDir := filepath.Join("..", "..", "rules")
+	entries, err := os.ReadDir(rulesDir)
+	if err != nil {
+		t.Fatalf("read rules directory: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(rulesDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.Name(), err)
+		}
+		var p Profile
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatalf("parse %s: %v", entry.Name(), err)
+		}
+		for _, group := range []struct {
+			name     string
+			patterns []string
+		}{
+			{name: "whitelist_regex", patterns: p.WhitelistRegex},
+			{name: "executable_whitelist_regex", patterns: p.ExecutableWhitelistRegex},
+			{name: "arguments_whitelist_regex", patterns: p.ArgumentsWhitelistRegex},
+		} {
+			for _, pattern := range group.patterns {
+				if !strings.HasPrefix(pattern, "^") || !strings.HasSuffix(pattern, "$") {
+					t.Errorf("%s %s pattern %q is not anchored at both ends", entry.Name(), group.name, pattern)
+				}
+			}
+		}
+	}
+}
+
+func loadBundledProfileName(t *testing.T, path string) (string, string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var p Profile
+	if err := json.Unmarshal(data, &p); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return filepath.Base(path), p.ProfileName
+}
+
+func expectBundledAllowed(t *testing.T, engine *Engine, profileName, raw string) {
+	t.Helper()
+	got := validateBundledCommand(t, engine, profileName, raw)
+	if !got.Passed {
+		t.Fatalf("profile %s command %q: passed=false reason=%q want passed=true", profileName, raw, got.Reason)
+	}
+}
+
+func expectBundledRefused(t *testing.T, engine *Engine, profileName, raw string) {
+	t.Helper()
+	got := validateBundledCommand(t, engine, profileName, raw)
+	if got.Passed {
+		t.Fatalf("profile %s command %q: passed=true want passed=false", profileName, raw)
+	}
+}
+
+func validateBundledCommand(t *testing.T, engine *Engine, profileName, raw string) ValidationResult {
+	t.Helper()
+	parsed, err := command.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse command %q: %v", raw, err)
+	}
+	return engine.Validate(profileName, parsed)
+}

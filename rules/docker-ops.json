@@ -6,18 +6,29 @@
     "^systemctl$"
   ],
   "whitelist_regex": [
-    "^docker\\s+",
-    "^docker-compose\\s+",
-    "^systemctl\\s+(start|stop|restart|status|enable|disable|reload)\\s+docker"
+    "^docker\\s+(ps|images|inspect|logs|info|version|stats|top|port|diff|history)(\\s+.*)?$",
+    "^docker\\s+(start|stop|restart|kill|pause|unpause|rm|rmi|pull|tag)(\\s+.*)?$",
+    "^docker\\s+container\\s+(ls|inspect|logs|stats|top|port|diff|start|stop|restart|kill|pause|unpause|rm)(\\s+.*)?$",
+    "^docker\\s+image\\s+(ls|inspect|history|pull|rm|tag)(\\s+.*)?$",
+    "^docker\\s+network\\s+(ls|inspect)(\\s+.*)?$",
+    "^docker\\s+volume\\s+(ls|inspect)(\\s+.*)?$",
+    "^docker\\s+system\\s+(df|info)(\\s+.*)?$",
+    "^docker\\s+compose(\\s+(-f|--file|-p|--project-name|--project-directory)(\\s+|=)\\S+)*\\s+(ps|logs|config|version|ls)(\\s+.*)?$",
+    "^docker-compose(\\s+(-f|--file|-p|--project-name|--project-directory)(\\s+|=)\\S+)*\\s+(ps|logs|config|version)(\\s+.*)?$",
+    "^systemctl\\s+(start|stop|restart|status|enable|disable|reload)\\s+docker(\\.service)?$"
   ],
   "blacklist_regex": [
     ";",
     "&&",
     "\\|\\|",
-    "\\|\\s*(bash|sh)",
+    "\\|\\s*(bash|sh|zsh)",
     "`",
     "\\$\\(",
     "rm\\s+-rf\\s+/",
+    "(^|\\s)-H",
+    "(^|\\s)-c",
+    "(^|\\s)--(host|context|config)(=|\\s|$)",
+    "(^|\\s)(--privileged|-v|--volume|--mount|--device|--cap-add|--pid|--ipc|--uts|--userns|--net|--network)(=|\\s|$)",
     "docker.*--privileged.*--pid=host",
     "docker.*-v\\s+/:/",
     "docker.*--net=host.*--pid=host",
