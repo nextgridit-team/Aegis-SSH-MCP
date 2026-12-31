@@ -3,6 +3,7 @@ name: Container images
 on:
   pull_request:
     branches: [main]
+  merge_group:
   push:
     branches: [main]
     tags: ['v*', '[0-9]*']
