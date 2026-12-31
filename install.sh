@@ -816,8 +816,11 @@ download_compose() {
     if [ ! -s "$AEGIS_STAGE/docker-compose.yml" ] \
         || ! grep -q '^services:' "$AEGIS_STAGE/docker-compose.yml" \
         || ! grep -q 'aegis-ssh-mcp:' "$AEGIS_STAGE/docker-compose.yml" \
-        || ! grep -q "$AEGIS_IMAGE_NAME" "$AEGIS_STAGE/docker-compose.yml" \
-        || ! grep -Fq '127.0.0.1:${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}' "$AEGIS_STAGE/docker-compose.yml"; then
+        || ! grep -q "$AEGIS_IMAGE_NAME" "$AEGIS_STAGE/docker-compose.yml"; then
+        die "The downloaded docker-compose.yml is incomplete or is not an Aegis-SSH-MCP release file. Check your network connection and run this command again."
+    fi
+    # shellcheck disable=SC2016 # the pattern must match the literal ${...} text in the compose file
+    if ! grep -Fq '127.0.0.1:${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}' "$AEGIS_STAGE/docker-compose.yml"; then
         die "The downloaded docker-compose.yml is incomplete or is not an Aegis-SSH-MCP release file. Check your network connection and run this command again."
     fi
     if ! chmod 644 "$AEGIS_STAGE/docker-compose.yml"; then
