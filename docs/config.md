@@ -334,7 +334,9 @@ Default:
 30
 ```
 
-This controls the SSH network timeout used when connecting to the host.
+This bounds connection setup to the host: the TCP dial, the SSH handshake and
+session setup. It does not limit how long the command itself may run; see
+`command_timeout_seconds`.
 
 Example:
 
@@ -343,6 +345,28 @@ Example:
 ```
 
 Use a larger value if the host is slow to accept SSH connections.
+
+### `command_timeout_seconds`
+
+Optional.
+
+Default:
+
+```json
+30
+```
+
+This bounds how long a single remote command may run after it has started.
+When the limit is reached, the gateway closes the session and returns an error.
+The caller's request cancellation is honoured as well.
+
+Example:
+
+```json
+"command_timeout_seconds": 60
+```
+
+Use a larger value for commands that legitimately take longer to finish.
 
 ### `max_output_bytes`
 

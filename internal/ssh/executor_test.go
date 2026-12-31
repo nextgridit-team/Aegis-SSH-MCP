@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -422,6 +423,240 @@ func TestExecuteContextCancelsRunningCommand(t *testing.T) {
 	}
 }
 
+// startSilentPeer accepts TCP connections and never sends a byte.
+func startSilentPeer(t *testing.T) string {
+	t.Helper()
+
+	var lc net.ListenConfig
+	listener, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	})
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}()
+
+	return listener.Addr().String()
+}
+
+// stallStage selects where the stalled SSH peer stops answering.
+type stallStage int
+
+const (
+	stallSessionOpen stallStage = iota
+	stallExecReply
+)
+
+// startStalledSSHPeer completes the SSH handshake and then stops answering at
+// the selected stage.
+func startStalledSSHPeer(t *testing.T, hostKey gossh.Signer, stage stallStage) string {
+	t.Helper()
+
+	var lc net.ListenConfig
+	listener, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	})
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+
+			go func(c net.Conn) {
+				serverCfg := &gossh.ServerConfig{
+					PublicKeyCallback: func(gossh.ConnMetadata, gossh.PublicKey) (*gossh.Permissions, error) {
+						return nil, nil
+					},
+				}
+				serverCfg.AddHostKey(hostKey)
+
+				_, chans, reqs, err := gossh.NewServerConn(c, serverCfg)
+				if err != nil {
+					return
+				}
+				go gossh.DiscardRequests(reqs)
+
+				if stage == stallSessionOpen {
+					for range chans {
+						// Hold the channel open without answering it.
+					}
+					return
+				}
+
+				for newChannel := range chans {
+					if newChannel.ChannelType() != "session" {
+						if err := newChannel.Reject(gossh.UnknownChannelType, "unsupported channel"); err != nil {
+							return
+						}
+						continue
+					}
+					channel, requests, err := newChannel.Accept()
+					if err != nil {
+						return
+					}
+					go func() {
+						defer channel.Close()
+						for range requests {
+							// Read the exec request without replying so Start waits.
+						}
+					}()
+				}
+			}(conn)
+		}
+	}()
+
+	return listener.Addr().String()
+}
+
+func TestExecuteContextBoundsSilentPeerDuringHandshake(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	addr := startSilentPeer(t)
+
+	cfg := fixedHostConfig(t, addr, writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.TimeoutSeconds = 1
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err := ExecuteContext(ctx, cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected an error from an unresponsive peer")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("connection setup was not bounded: %s", elapsed)
+	}
+}
+
+func TestExecuteContextCancelsSilentPeerDuringHandshake(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	addr := startSilentPeer(t)
+
+	cfg := fixedHostConfig(t, addr, writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.TimeoutSeconds = 5
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := ExecuteContext(ctx, cfg, "uptime")
+	if err == nil || !strings.Contains(err.Error(), "command cancelled") {
+		t.Fatalf("expected cancellation error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("cancellation did not interrupt connection setup promptly: %s", elapsed)
+	}
+}
+
+func TestExecuteBoundsSessionSetup(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	addr := startStalledSSHPeer(t, hostKey.signer, stallSessionOpen)
+
+	cfg := fixedHostConfig(t, addr, writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.TimeoutSeconds = 1
+
+	start := time.Now()
+	_, err := Execute(cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected an error when the peer stops answering")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("session setup was not bounded: %s", elapsed)
+	}
+}
+
+func TestExecuteBoundsSessionStart(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	addr := startStalledSSHPeer(t, hostKey.signer, stallExecReply)
+
+	cfg := fixedHostConfig(t, addr, writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.TimeoutSeconds = 1
+
+	start := time.Now()
+	_, err := Execute(cfg, "uptime")
+	if err == nil || !strings.Contains(err.Error(), "session.Start") {
+		t.Fatalf("expected a session start error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("session start was not bounded: %s", elapsed)
+	}
+}
+
+func TestExecuteContextBoundsCommandDuration(t *testing.T) {
+	t.Parallel()
+
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServerWithDelay(t, hostKey.signer, clientKey.public, "late output", 3*time.Second)
+
+	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
+	cfg.TimeoutSeconds = 5
+	cfg.CommandTimeoutSeconds = 1
+
+	start := time.Now()
+	_, err := ExecuteContext(context.Background(), cfg, "uptime")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected a command timeout error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("command duration was not bounded: %s", elapsed)
+	}
+
+	_, _, execs := server.counters()
+	if execs != 1 {
+		t.Fatalf("expected exactly one exec, got %d", execs)
+	}
+}
+
 func TestExecuteContextHonoursPreCancelledContext(t *testing.T) {
 	t.Parallel()
 
@@ -442,6 +677,26 @@ func TestExecuteContextHonoursPreCancelledContext(t *testing.T) {
 	accepts, _, execs := server.counters()
 	if accepts != 0 || execs != 0 {
 		t.Fatalf("cancelled request reached the host: accepts=%d execs=%d", accepts, execs)
+	}
+}
+
+func TestOperationErrorNamesStepOrReportsCancellation(t *testing.T) {
+	t.Parallel()
+
+	live := operationError(context.Background(), "new SSH session", errors.New("EOF"))
+	if live.Error() != "new SSH session: EOF" {
+		t.Fatalf("unexpected step error: %v", live)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	closed := operationError(ctx, "clear SSH connection deadline", errors.New("use of closed network connection"))
+	if !strings.Contains(closed.Error(), "command cancelled") {
+		t.Fatalf("expected a cancellation error, got %v", closed)
+	}
+	if !errors.Is(closed, context.Canceled) {
+		t.Fatalf("cancellation error does not wrap the context error: %v", closed)
 	}
 }
 

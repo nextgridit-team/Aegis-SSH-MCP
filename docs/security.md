@@ -166,7 +166,7 @@ Each host config owns its own `api_keys` list. A bearer token belongs to exactly
 Every host config has a per-stream capture cap, `max_output_bytes` (default `65536`, maximum `16777216`). Output beyond the cap is discarded at capture time instead of buffered, and the tool response is marked `[stdout truncated at the configured output limit]`. This keeps a chatty or hostile command from exhausting gateway memory or flooding the model context.
 
 ### Cancellation
-When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. The audit record for that attempt is written with decision `CANCELLED`.
+When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. The audit record for that attempt is written with decision `CANCELLED`. Connection setup is bounded by `timeout_seconds`, and an in-progress command is bounded by `command_timeout_seconds` (default `30`), so an unresponsive peer or a command that never ends cannot hold a call or its resources indefinitely.
 
 ### Output Redaction
 To prevent sensitive information (such as database credentials, API keys, or private system keys) from being returned to the AI model or client, Aegis supports **regex-based output redaction**:
