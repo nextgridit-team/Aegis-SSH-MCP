@@ -855,6 +855,30 @@ class InstallScriptTests(unittest.TestCase):
         app_logs = result.stdout + result.stderr
         self.assertNotIn("Nothing was installed", app_logs)
 
+    def test_rerun_keeps_digest_pinned_image(self):
+        target = self.root / "install-digest"
+        first = self.run_script(*self.host_args(target))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        digest = "sha256:" + "a1" * 32
+        pinned = f"{IMAGE_NAME}@{digest}"
+        env_path = target / ".env"
+        lines = [
+            f"AEGIS_IMAGE={pinned}" if line.startswith("AEGIS_IMAGE=") else line
+            for line in env_path.read_text(encoding="utf-8").splitlines()
+        ]
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        second = self.run_script("--dir", str(target))
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], pinned)
+        self.assertIn(f"pinned to the image digest {pinned}; keeping it", second.stdout)
+        self.assertIn("--version <tag>", second.stdout)
+        self.assertGreaterEqual(self.log_text().count("docker compose pull"), 2)
+
+        third = self.run_script("--dir", str(target), "--version", "v3.0.0")
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], f"{IMAGE_NAME}:v3.0.0")
+
     def test_add_host_keeps_existing_host(self):
         target = self.root / "install-add"
         first = self.run_script(*self.host_args(target))

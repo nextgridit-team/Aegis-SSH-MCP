@@ -38,6 +38,8 @@ set_defaults() {
     AEGIS_EFFECTIVE_VERSION=""
     AEGIS_FILE_REF=""
     AEGIS_IMAGE=""
+    AEGIS_DIGEST_PIN=0
+    AEGIS_PINNED_IMAGE=""
     AEGIS_DOWNLOAD_DIR=""
     AEGIS_DOWNLOAD_REASON=""
     AEGIS_DOWNLOAD_ATTEMPTS=4
@@ -632,10 +634,27 @@ existing_settings() {
             "${AEGIS_IMAGE_NAME}:"?*)
                 AEGIS_EFFECTIVE_VERSION=${existing_image#"${AEGIS_IMAGE_NAME}:"}
                 ;;
+            "${AEGIS_IMAGE_NAME}@sha256:"?*)
+                existing_digest=${existing_image#"${AEGIS_IMAGE_NAME}@sha256:"}
+                case "$existing_digest" in
+                    *[!0-9a-f]*) AEGIS_EFFECTIVE_VERSION="latest" ;;
+                    *)
+                        if [ "${#existing_digest}" -eq 64 ]; then
+                            AEGIS_DIGEST_PIN=1
+                            AEGIS_PINNED_IMAGE=$existing_image
+                        else
+                            AEGIS_EFFECTIVE_VERSION="latest"
+                        fi
+                        ;;
+                esac
+                ;;
             *)
                 AEGIS_EFFECTIVE_VERSION="latest"
                 ;;
         esac
+        if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+            printf 'Aegis-SSH-MCP is pinned to the image digest %s; keeping it. Pass --version <tag> to move to a published tag.\n' "$AEGIS_PINNED_IMAGE"
+        fi
     fi
     if [ "$AEGIS_PORT_SET" = 1 ] && [ "$AEGIS_PORT" != "$AEGIS_EXISTING_PORT" ]; then
         check_port "$AEGIS_PORT"
@@ -643,6 +662,11 @@ existing_settings() {
 }
 
 resolve_version() {
+    if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+        AEGIS_IMAGE=$AEGIS_PINNED_IMAGE
+        AEGIS_FILE_REF="main"
+        return 0
+    fi
     if [ -z "$AEGIS_EFFECTIVE_VERSION" ]; then
         AEGIS_EFFECTIVE_VERSION=$AEGIS_VERSION
     fi
@@ -665,6 +689,10 @@ resolve_version() {
 }
 
 version_label() {
+    if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+        printf '%s' "$AEGIS_PINNED_IMAGE"
+        return 0
+    fi
     printf '%s' "$AEGIS_EFFECTIVE_VERSION"
 }
 
@@ -870,11 +898,10 @@ write_compose_override() {
 
 write_env_file() {
     env_file=$1
-    env_version=$2
-    env_port=$3
+    env_port=$2
     if ! printf '%s\n' \
-        "# Written by install.sh for Aegis-SSH-MCP ${env_version}." \
-        "AEGIS_IMAGE=${AEGIS_IMAGE_NAME}:${env_version}" \
+        "# Written by install.sh for Aegis-SSH-MCP $(version_label)." \
+        "AEGIS_IMAGE=${AEGIS_IMAGE}" \
         "AEGIS_SSE_PORT=${env_port}" \
         "AEGIS_SSE_BASE_URL=http://localhost:${env_port}" \
         "COMPOSE_FILE=docker-compose.yml:compose.local.yaml" > "$env_file"; then
@@ -1265,7 +1292,7 @@ install_prepare_only() {
     download_compose
     download_rules
     write_compose_override
-    write_env_file "$AEGIS_STAGE/.env" "$AEGIS_EFFECTIVE_VERSION" "$AEGIS_PORT"
+    write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
     if [ "$AEGIS_DRY_RUN" = 1 ]; then
         printf 'Dry run: would prepare %s with configs/, keys/, rules/, docker-compose.yml and .env, and start nothing.\n' "$AEGIS_INSTALL_DIR"
         printf '  Version: %s\n' "$(version_label)"
@@ -1311,7 +1338,11 @@ show_image_download_failure() {
             printf 'Aegis-SSH-MCP install: Docker Hub refused the download because this computer has reached a download limit, and nothing is lost: wait for the limit to reset, then continue the installation with %s\n' "$continue_command" >&2
             ;;
         missing)
-            printf 'Aegis-SSH-MCP install: The image tag %s does not exist in the GitHub Container Registry (ghcr.io), and nothing is lost: choose a published version, then continue the installation with %s\n' "$AEGIS_EFFECTIVE_VERSION" "$continue_command" >&2
+            if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+                printf 'Aegis-SSH-MCP install: The pinned image %s is not available in the GitHub Container Registry (ghcr.io), and nothing is lost: pass --version <tag> to choose a published version, then continue the installation with %s\n' "$AEGIS_IMAGE" "$continue_command" >&2
+            else
+                printf 'Aegis-SSH-MCP install: The image tag %s does not exist in the GitHub Container Registry (ghcr.io), and nothing is lost: choose a published version, then continue the installation with %s\n' "$AEGIS_EFFECTIVE_VERSION" "$continue_command" >&2
+            fi
             ;;
         disk)
             printf 'Aegis-SSH-MCP install: Downloading the image from ghcr.io stopped because the disk is full, and nothing is lost: free some space, then continue the installation with %s\n' "$continue_command" >&2
@@ -1466,7 +1497,7 @@ install_fresh() {
     mkdir "$AEGIS_STAGE/configs" "$AEGIS_STAGE/keys" || die "Could not create the configs and keys folders. Check the free disk space and permissions, then run this command again."
     chmod 700 "$AEGIS_STAGE/configs" "$AEGIS_STAGE/keys" || true
     create_host_files "$AEGIS_STAGE/keys" "$AEGIS_STAGE/configs" "$AEGIS_STAGE/rules"
-    write_env_file "$AEGIS_STAGE/.env" "$AEGIS_EFFECTIVE_VERSION" "$AEGIS_PORT"
+    write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
     move_fresh_into_place
     pull_image
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
@@ -1511,7 +1542,7 @@ update_existing() {
     download_compose
     download_rules
     write_compose_override
-    write_env_file "$AEGIS_STAGE/.env" "$AEGIS_EFFECTIVE_VERSION" "$AEGIS_PORT"
+    write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
     if ! mv -f "$AEGIS_STAGE/docker-compose.yml" "$AEGIS_INSTALL_DIR/docker-compose.yml"; then
         die "Could not update docker-compose.yml in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
     fi
