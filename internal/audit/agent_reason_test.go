@@ -29,6 +29,35 @@ func TestAgentReasonIsOneLineAndBounded(t *testing.T) {
 	}
 }
 
+func TestAgentReasonCollapsesNonPrintableCharacters(t *testing.T) {
+	t.Parallel()
+
+	invisible := []string{
+		"\u200b", // zero width space
+		"\ufeff", // byte order mark
+		"\u00ad", // soft hyphen
+		"\u180e", // mongolian vowel separator
+		"\u2060", // word joiner
+		"\u202e", // right-to-left override
+		"\u2066\u2069",
+	}
+	for _, value := range invisible {
+		if got := AgentReason(value); got != "" {
+			t.Fatalf("reason %q with no printable character normalized to %q, want empty", value, got)
+		}
+		if got := AgentReason(" \u00a0" + value + "\t\u3000"); got != "" {
+			t.Fatalf("reason %q with only spaces and invisible characters normalized to %q, want empty", value, got)
+		}
+	}
+
+	if got := AgentReason("check\u200bdisk\u202e"); got != "check disk" {
+		t.Fatalf("invisible characters inside a reason were not collapsed: %q", got)
+	}
+	if got := AgentReason("检查磁盘 café \u2705"); got != "检查磁盘 café \u2705" {
+		t.Fatalf("printable non-ASCII characters were changed: %q", got)
+	}
+}
+
 func TestAgentReasonCannotForgeASecondAuditRecord(t *testing.T) {
 	t.Parallel()
 

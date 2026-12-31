@@ -319,7 +319,7 @@ Default:
 true
 ```
 
-When true, every `aegis_ssh_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks and control characters flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
+When true, every `aegis_ssh_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks, control characters and other non-printable characters (including Unicode format characters such as zero-width space and bidi overrides) flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true. A reason that contains no printable character counts as empty and is refused when a reason is required. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
 
 Example:
 

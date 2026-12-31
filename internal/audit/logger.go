@@ -141,17 +141,20 @@ func Reason(reason string) string {
 }
 
 // AgentReason normalizes a caller-supplied reason for the audit record.  It
-// is untrusted text: control characters and line breaks are collapsed to
-// spaces, white space is normalized, and the result is capped at
-// maxReasonLength characters.  The value is only a recorded claim; it never
-// affects command validation or execution.
+// is untrusted text: every rune that is not printable (control characters,
+// line breaks, Unicode format characters such as zero-width space and bidi
+// overrides, and other separators) is collapsed to a space, white space runs
+// are normalized, and the result is capped at maxReasonLength characters.  A
+// reason with no printable character normalizes to the empty string.  The
+// value is only a recorded claim; it never affects command validation or
+// execution.
 func AgentReason(reason string) string {
 	var b strings.Builder
 	visible := 0
 	pendingSpace := false
 
 	for _, r := range reason {
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
 			pendingSpace = b.Len() > 0
 			continue
 		}
