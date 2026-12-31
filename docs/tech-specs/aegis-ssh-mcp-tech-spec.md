@@ -252,6 +252,7 @@ Responsibilities:
 - validate required fields
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
+- apply default `command_timeout_seconds=30`
 - normalize and deduplicate `api_keys`
 - scan the `configs/` directory
 - reject duplicate aliases
@@ -352,6 +353,7 @@ Host config schema:
   "password": "",
   "rule_profile": "readonly-safe",
   "timeout_seconds": 30,
+  "command_timeout_seconds": 30,
   "max_output_bytes": 65536,
   "stealth_mode": false,
   "fake_response": "",
@@ -377,6 +379,7 @@ Dynamic profile schema:
   "password": "",
   "rule_profile": "readonly-safe",
   "timeout_seconds": 30,
+  "command_timeout_seconds": 30,
   "stealth_mode": false,
   "fake_response": "",
   "redaction_enabled": false,
@@ -400,6 +403,7 @@ Notes:
 - `host_ip` is required for `host` configs and omitted for `dynamic` configs
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
+- `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode

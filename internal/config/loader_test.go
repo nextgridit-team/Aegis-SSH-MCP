@@ -47,6 +47,9 @@ func TestLoadHostConfigAppliesDefaults(t *testing.T) {
 	if cfg.TimeoutSeconds != 30 {
 		t.Fatalf("expected default timeout 30, got %d", cfg.TimeoutSeconds)
 	}
+	if cfg.CommandTimeoutSeconds != 30 {
+		t.Fatalf("expected default command timeout 30, got %d", cfg.CommandTimeoutSeconds)
+	}
 	if cfg.ConfigType != ConfigTypeHost {
 		t.Fatalf("expected default config type %q, got %q", ConfigTypeHost, cfg.ConfigType)
 	}
@@ -102,6 +105,50 @@ func TestScanConfigDirRejectsDuplicateAliases(t *testing.T) {
 		t.Fatal("expected duplicate alias error")
 	}
 	if !strings.Contains(err.Error(), `duplicate host alias "dup-host"`) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadHostConfigHonoursCommandTimeout(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := writeConfig(t, dir, "host.json", `{
+  "alias": "test-host",
+  "host_ip": "192.168.1.10",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe",
+  "command_timeout_seconds": 12,
+  "host_key_fingerprint": "`+testFingerprint+`"
+}`)
+
+	cfg, err := LoadHostConfig(path)
+	if err != nil {
+		t.Fatalf("load host config: %v", err)
+	}
+	if cfg.CommandTimeoutSeconds != 12 {
+		t.Fatalf("expected command timeout 12, got %d", cfg.CommandTimeoutSeconds)
+	}
+}
+
+func TestValidateRejectsNegativeCommandTimeout(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		Alias:                 "test-host",
+		HostIP:                "192.168.1.10",
+		SSHUser:               "root",
+		AuthMethod:            AuthMethodKey,
+		KeyPath:               "/keys/test.pem",
+		RuleProfile:           "readonly-safe",
+		HostKeyFingerprint:    testFingerprint,
+		CommandTimeoutSeconds: -1,
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected negative command_timeout_seconds to be rejected")
+	} else if !strings.Contains(err.Error(), "command_timeout_seconds") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
