@@ -196,6 +196,8 @@ This is the SSH target hostname or IP address.
 
 Required for `host` configs. Omit it for `dynamic` configs.
 
+An IPv6 address may be written with or without brackets in any valid spelling; the loader stores and dials its canonical compressed form.
+
 Example:
 
 ```json
@@ -513,7 +515,7 @@ Example:
 }
 ```
 
-Maps each authorized hostname or IP to its pinned SHA256 fingerprint. Hostnames are compared case-insensitively and exactly, so a lookalike suffix does not match.
+Maps each authorized hostname or IP to its pinned SHA256 fingerprint. Hostnames are compared case-insensitively and exactly, so a lookalike suffix does not match. IPv6 keys, configured `host_ip` values and tool-call host arguments are canonicalized, so bracketed, expanded and compressed spellings of one address find the same pinned key. Two spellings of the same address with different fingerprints are rejected at validation.
 
 Important behavior:
 
