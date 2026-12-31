@@ -32,7 +32,7 @@ func listTools(t *testing.T, h *isolationHarness) []mcpsdk.Tool {
 	return result.Tools
 }
 
-func findTool(t *testing.T, tools []mcpsdk.Tool, name string) mcpsdk.Tool {
+func findHostTool(t *testing.T, tools []mcpsdk.Tool, name string) mcpsdk.Tool {
 	t.Helper()
 
 	for _, tool := range tools {
@@ -90,7 +90,7 @@ func agentReasonField(t *testing.T, entry map[string]any) string {
 func TestHostToolReasonArgumentFollowsConfigOnReload(t *testing.T) {
 	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
 
-	tool := findTool(t, listTools(t, h), "aegis_ssh_alpha-host")
+	tool := findHostTool(t, listTools(t, h), "aegis_ssh_alpha-host")
 	if _, ok := tool.InputSchema.Properties["reason"]; !ok {
 		t.Fatalf("reason argument missing from tool schema: %+v", tool.InputSchema)
 	}
@@ -115,7 +115,7 @@ func TestHostToolReasonArgumentFollowsConfigOnReload(t *testing.T) {
 	if err := h.server.syncConfigs(); err != nil {
 		t.Fatalf("resync configs: %v", err)
 	}
-	tool = findTool(t, listTools(t, h), "aegis_ssh_alpha-host")
+	tool = findHostTool(t, listTools(t, h), "aegis_ssh_alpha-host")
 	if toolRequires(t, tool, "reason") {
 		t.Fatal("reason must become optional after require_reason=false reload")
 	}
@@ -126,7 +126,7 @@ func TestHostToolReasonArgumentFollowsConfigOnReload(t *testing.T) {
 	if err := h.server.syncConfigs(); err != nil {
 		t.Fatalf("resync configs: %v", err)
 	}
-	tool = findTool(t, listTools(t, h), "aegis_ssh_alpha-host")
+	tool = findHostTool(t, listTools(t, h), "aegis_ssh_alpha-host")
 	if !toolRequires(t, tool, "reason") {
 		t.Fatal("reason must become required again after reload")
 	}
