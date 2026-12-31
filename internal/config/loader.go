@@ -18,6 +18,14 @@ const (
 	AuthMethodPassword AuthMethod = "password"
 )
 
+// DefaultTimeoutSeconds is the connection setup timeout applied when a host
+// config does not set timeout_seconds.
+const DefaultTimeoutSeconds = 30
+
+// DefaultCommandTimeoutSeconds is the per-command time limit applied when a
+// host config does not set command_timeout_seconds.
+const DefaultCommandTimeoutSeconds = 30
+
 // DefaultMaxOutputBytes is the per-stream output cap applied when a host
 // config does not set max_output_bytes.
 const DefaultMaxOutputBytes = 64 * 1024
@@ -53,6 +61,11 @@ type HostConfig struct {
 	RuleProfile string `json:"rule_profile"`
 
 	TimeoutSeconds int `json:"timeout_seconds"`
+
+	// CommandTimeoutSeconds bounds how long a single remote command may run
+	// once it has started.  It is separate from timeout_seconds, which bounds
+	// connection setup.
+	CommandTimeoutSeconds int `json:"command_timeout_seconds,omitempty"`
 
 	// MaxOutputBytes bounds how much of each output stream (stdout and stderr)
 	// the gateway retains and returns for a single command.  Excess bytes are
@@ -184,7 +197,13 @@ func (h *HostConfig) Validate() error {
 		h.SSHPort = 22
 	}
 	if h.TimeoutSeconds == 0 {
-		h.TimeoutSeconds = 30
+		h.TimeoutSeconds = DefaultTimeoutSeconds
+	}
+	if h.CommandTimeoutSeconds == 0 {
+		h.CommandTimeoutSeconds = DefaultCommandTimeoutSeconds
+	}
+	if h.CommandTimeoutSeconds < 0 {
+		return fmt.Errorf("command_timeout_seconds must be greater than zero")
 	}
 	if h.MaxOutputBytes == 0 {
 		h.MaxOutputBytes = DefaultMaxOutputBytes
