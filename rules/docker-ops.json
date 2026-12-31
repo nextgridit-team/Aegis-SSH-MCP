@@ -30,7 +30,7 @@
     "(^|\\s)--(host|context|config)(=|\\s|$)",
     "(^|\\s)(--privileged|--volume|--mount|--device|--cap-add|--pid|--ipc|--uts|--userns|--net|--network)(=|\\s|$)",
     "(^|\\s)-v(=\\s*|\\s+)?\\S+:",
-    "(^|\\s)--(output|checkpoint-dir)(=|\\s|$)",
+    "(^|\\s)--(output|checkpoint(-dir)?)(=|\\s|$)",
     "(^|\\s)-[A-Za-z]*o",
     "docker.*--privileged.*--pid=host",
     "docker.*-v\\s+/:/",
