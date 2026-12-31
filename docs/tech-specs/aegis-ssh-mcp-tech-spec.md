@@ -231,8 +231,9 @@ Security intent:
 
 Responsibilities:
 
-- parse host config JSON files
+- parse host config JSON files strictly, rejecting unknown fields
 - validate required fields
+- validate and compile `redaction_patterns` regexes at load time
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
 - apply default `command_timeout_seconds=30`
@@ -243,16 +244,17 @@ Responsibilities:
 Important behavior:
 
 - invalid configs are skipped with a warning during scans
-- duplicate aliases fail the full scan because tool identity collisions are unsafe
+- parse errors, unknown fields, invalid redaction patterns, duplicate aliases and broken host pinning fail the full scan so a failed reload keeps the previous state active
 
 ### `internal/rules`
 
 Responsibilities:
 
-- parse rule JSON
+- parse rule JSON strictly, rejecting unknown fields
+- require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists
 - validate executables, arguments, and legacy full-command shapes
-- reload all rule profiles on disk changes
+- reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
 
@@ -422,18 +424,13 @@ Behavior:
 
 - config changes trigger a full config rescan
 - rule changes trigger a full rules reload
-- host config updates refresh live config without duplicating the MCP tool registration
-- config type changes for an existing alias update the stored config, but clients may need to refresh their tool schema
-- removed hosts are deleted from the in-memory registry
+- host config updates refresh live config and replace the live MCP tool description and arguments
+- adding a host registers its MCP tool without restarting Aegis
+- removing a host deletes it from the in-memory registry and from the live MCP tool list
+- adding, changing or removing a host sends `notifications/tools/list_changed` to connected sessions, and the server advertises `tools.listChanged`
 - token-to-host mappings are rebuilt on every config sync
 - host-endpoint routing is rebuilt on every config sync
 - active SSE sessions pick up those token mapping changes on the next request
-
-Known limitation:
-
-- upstream MCP tool removal behavior is limited
-- if a host config is removed, some clients may keep showing the old tool name until they refresh
-- calls still fail safely because the backing config is removed
 
 ## Container and Deployment Model
 
@@ -481,9 +478,15 @@ Operator note:
 
 ## GitHub Actions Image Publishing
 
-Workflow:
+Workflows:
 
-- `.github/workflows/docker-publish.yml`
+- `.github/workflows/docker-publish.yml` — the `verify` job runs on pull
+  requests, the merge queue, pushes to `main`, tags and manual dispatch. It
+  checks `gofmt`, runs `golangci-lint` with the checked-in `.golangci.yml`,
+  runs `go vet`, the race tests and `govulncheck`, checks the compose file and
+  builds and smoke-tests the image.
+- `.github/workflows/vulnerability-scan.yml` — runs `govulncheck ./...` once a
+  week on `main` and on manual dispatch.
 
 Behavior:
 
@@ -495,6 +498,9 @@ Behavior:
 Important implementation detail:
 
 - the Dockerfile builder image is aligned to Go 1.27 because `go.mod` requires 1.27
+- both Dockerfile base images are pinned by digest (`golang:1.27-alpine@sha256:...`
+  and `gcr.io/distroless/static-debian12:nonroot@sha256:...`); see
+  [docs/operations.md](../operations.md) for how to renew them
 - the build uses `TARGETOS` and `TARGETARCH` so multi-arch GHCR publishing produces correct binaries for `amd64` and `arm64`
 
 ## Security Notes

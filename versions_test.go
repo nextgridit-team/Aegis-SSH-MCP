@@ -51,7 +51,7 @@ func TestGoVersionMatchesInModuleImageAndReadme(t *testing.T) {
 
 	moduleVersion := goDirectiveVersion(t)
 
-	dockerMatches := regexp.MustCompile(`(?m)^FROM (?:--platform=\S+ )?golang:(\d+\.\d+)-alpine AS builder$`).
+	dockerMatches := regexp.MustCompile(`(?m)^FROM (?:--platform=\S+ )?golang:(\d+\.\d+)-alpine(?:@sha256:[0-9a-f]{64})? AS builder$`).
 		FindAllStringSubmatch(readRepoFile(t, "Dockerfile"), -1)
 	if len(dockerMatches) != 1 {
 		t.Fatalf("expected one golang builder image in Dockerfile, found %d", len(dockerMatches))

@@ -17,6 +17,35 @@ Aegis itself.
 Building from source additionally needs Go 1.27.x, because `go.mod` pins that
 toolchain.
 
+## Renewing pinned base images
+
+Both `Dockerfile` base images are pinned by tag and digest: the Go builder
+image (`golang:<major>.<minor>-alpine`) and the distroless runtime image
+(`gcr.io/distroless/static-debian12:nonroot`). A tag alone can move, so renew
+each digest deliberately.
+
+1. Read the current multi-architecture digest for both images:
+
+   ```bash
+   docker buildx imagetools inspect golang:1.27-alpine | sed -n '/^Digest:/p'
+   docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot | sed -n '/^Digest:/p'
+   ```
+
+2. Copy each top-level `Digest:` value into the matching `FROM` line in the
+   `Dockerfile`, replacing the existing `@sha256:...` suffix. If the Go minor
+   version changes, update the `go.mod` Go directive, the `Dockerfile` tag and
+   the README Go badge together; the repository tests check that they agree.
+
+3. Run the checks and rebuild the image:
+
+   ```bash
+   go test ./...
+   docker build --tag aegis-ssh-mcp:local .
+   ```
+
+After a release, verify the published digest with
+`scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>`.
+
 ## One-line install
 
 On Linux or macOS with Docker and Docker Compose v2:
