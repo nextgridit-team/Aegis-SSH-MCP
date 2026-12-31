@@ -76,8 +76,8 @@ Recommendation:
 ## Are commands logged?
 
 Aegis writes structured audit logs for every command attempt. The record is
-metadata about the request, not a copy of it: the raw command, its arguments and
-the command output are intentionally not stored, because they can contain
+metadata about the request, not a copy of it: it has no field for the raw
+command, its arguments or the command output, because those can contain
 credentials or private data.
 
 The audit record includes:
@@ -158,11 +158,11 @@ They are auditable.
 
 Aegis keeps enough information to answer questions like:
 
-- what command was requested
+- which executable was requested (the operation class)
 - whether it passed validation
 - whether execution failed
 - how long it took
-- what host it targeted
+- which configured host served the call
 
 What it does not currently do:
 

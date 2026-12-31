@@ -14,8 +14,8 @@ Core flow:
 3. Parse the command into executable plus arguments.
 4. Allow limited pipelines through safe text filters for one-shot output shaping.
 5. Reject redirects, chaining, and command substitution.
-6. Validate the parsed command against a rule profile.
-7. Rebuild the argv into a shell-safe normalized command string.
+6. Rebuild the argv into a shell-safe normalized command string.
+7. Validate the parsed command against the rule profile and the pipeline filter rules.
 8. Execute that normalized command over a single SSH session only if validation passed.
 9. Return output and write an audit record.
 
@@ -102,23 +102,35 @@ That last point matters: config changes apply to existing SSE sessions without r
 
 ```text
 .
+|-- .dockerignore
 |-- .github/
 |   `-- workflows/
 |       `-- docker-publish.yml
+|-- .gitignore
+|-- Dockerfile
+|-- LICENSE
+|-- README.md
+|-- TODO.md
 |-- certs/
 |   `-- .gitkeep
 |-- configs/
-|   |-- dell-r820.json
-|   `-- proxmox-node.json
+|   `-- example-host.json
+|-- docker-compose.yml
 |-- docs/
 |   |-- FAQ.md
 |   |-- config.md
+|   |-- operations.md
+|   |-- readme-authoring.md
 |   |-- rules.md
+|   |-- security.md
 |   `-- tech-specs/
 |       `-- aegis-ssh-mcp-tech-spec.md
+|-- go.mod
+|-- go.sum
 |-- internal/
 |   |-- audit/
-|   |   `-- logger.go
+|   |   |-- logger.go
+|   |   `-- logger_test.go
 |   |-- command/
 |   |   |-- command.go
 |   |   `-- command_test.go
@@ -128,15 +140,22 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |-- mcp/
 |   |   |-- access.go
 |   |   |-- access_test.go
+|   |   |-- isolation_test.go
 |   |   |-- server.go
-|   |   `-- sse.go
+|   |   |-- server_test.go
+|   |   |-- sse.go
+|   |   `-- sse_test.go
 |   |-- rules/
+|   |   |-- bundled_profiles_test.go
 |   |   |-- engine.go
 |   |   `-- engine_test.go
 |   `-- ssh/
-|       `-- executor.go
+|       |-- executor.go
+|       |-- executor_test.go
+|       `-- permissions_test.go
 |-- keys/
 |   `-- .gitkeep
+|-- main.go
 |-- rules/
 |   |-- debian-ops.json
 |   |-- debian-readonly.json
@@ -148,19 +167,15 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |-- package-readonly.json
 |   |-- proxmox-ops.json
 |   |-- proxmox-readonly.json
+|   |-- readonly-safe.json
 |   |-- rhel-ops.json
 |   |-- rhel-readonly.json
+|   |-- systemd-ops.json
 |   |-- ubuntu-ops.json
-|   |-- ubuntu-readonly.json
-|   |-- readonly-safe.json
-|   `-- systemd-ops.json
-|-- .dockerignore
-|-- .gitignore
-|-- Dockerfile
-|-- docker-compose.yml
-|-- go.mod
-|-- go.sum
-`-- main.go
+|   `-- ubuntu-readonly.json
+|-- scripts/
+|   `-- verify-image.sh
+`-- versions_test.go
 ```
 
 ## Runtime Startup
@@ -241,7 +256,8 @@ Responsibilities:
 
 Important behavior:
 
-- invalid configs are skipped with a warning during scans
+- one bad config file is skipped with a warning if it fails normal field validation
+- a config whose managed-host identity is missing or malformed fails the whole scan, because an unverified host must never be served even silently
 - duplicate aliases fail the full scan because tool identity collisions are unsafe
 
 ### `internal/rules`
@@ -250,7 +266,8 @@ Responsibilities:
 
 - parse rule JSON
 - compile regex allowlists and blocklists
-- validate executables, arguments, and legacy full-command shapes
+- validate the first command's executable, arguments, and legacy full-command shapes
+- validate pipeline filter segments against the allowed filter list, options and operands
 - reload all rule profiles on disk changes
 
 Validation order:
@@ -333,6 +350,7 @@ Host config schema:
   "password": "",
   "rule_profile": "readonly-safe",
   "timeout_seconds": 30,
+  "max_output_bytes": 65536,
   "stealth_mode": false,
   "fake_response": "",
   "redaction_enabled": false,
@@ -361,6 +379,7 @@ Dynamic profile schema:
   "fake_response": "",
   "redaction_enabled": false,
   "redaction_patterns": [],
+  "max_output_bytes": 65536,
   "pinned_hosts": {
     "192.168.1.42": "SHA256:replace-this-with-the-real-host-key"
   },
@@ -379,6 +398,7 @@ Notes:
 - `host_ip` is required for `host` configs and omitted for `dynamic` configs
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
+- `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
 - `api_keys` are effectively required for HTTPS SSE access because SSE startup requires at least one configured token somewhere in the config set
@@ -449,13 +469,13 @@ Compose behavior:
 - defaults to `latest`
 - checked-in example now defaults to HTTP SSE with TLS disabled for easier local startup
 - HTTPS remains available by uncommenting the TLS env vars and cert mount
-- serves one host-scoped endpoint per config file on the same HTTPS port
-- mounts:
+- serves one host-scoped endpoint per config file on the same SSE port
+- mounts (read-only in the container):
   - `./configs` -> `/configs`
   - `./rules` -> `/rules`
   - `./keys` -> `/keys`
-  - `./certs` -> `/certs`
-- publishes the configured SSE port to the host
+  - `./certs` -> `/certs` (commented out by default; see below)
+- publishes the configured SSE port on the host loopback interface (`127.0.0.1`) only
 
 Current compose env defaults:
 

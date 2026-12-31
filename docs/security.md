@@ -61,36 +61,38 @@ The Aegis validation engine applies a strict multi-layer defense to examine ever
 graph TD
     A[Raw Command Request] --> B{Parse Command & Arguments}
     B -->|Parse Error / Metacharacters Found| C[BLOCK & Audit Log]
-    B --> D{Validate Pipeline Segments}
-    D -->|Invalid Pipeline / File Operands| C
-    D --> E{Check Executable Blacklist/Whitelist}
+    B --> E{Check Executable Blacklist/Whitelist}
     E -->|Matches Blacklist or Misses Whitelist| C
     E --> F{Check Argument Blacklist/Whitelist}
     F -->|Matches Blacklist or Misses Whitelist| C
-    E --> G{Check Full Command Blacklist/Whitelist}
+    F --> G{Check Full Command Blacklist/Whitelist}
     G -->|Matches Blacklist or Misses Whitelist| C
-    G -->|All Checks Pass| H[Establish Ephemeral SSH & Execute]
+    G --> D{Validate Pipeline Segments}
+    D -->|Invalid Filter, Option or Operand| C
+    D -->|All Checks Pass| H[Establish Ephemeral SSH & Execute]
 ```
 
-### Layer A: AST Parsing & Shell Feature Rejection
-Before running any checks, Aegis parses the command string into an executable and an array of individual arguments. During this parsing phase, Aegis strictly rejects shell-control metacharacters that allow command chaining, redirection, or expansion:
+### Layer A: Shell-Style Parsing & Feature Rejection
+Before running any checks, Aegis parses the command string into an executable and an array of individual arguments using shell-style quoting rules. During this parsing phase, Aegis strictly rejects unquoted shell-control metacharacters that allow command chaining, redirection, or command substitution:
 - **No Command Chaining**: Semicolons (`;`), logical AND (`&&`), and logical OR (`||`) are rejected.
 - **No Redirects**: Input and output redirection characters (`>`, `>>`, `<`) are completely blocked.
 - **No Sub-Shells**: Command substitution using backticks (`` ` ``) or sub-shell syntax (`$(...)`) is blocked.
-- **No Wildcard Expansions**: Characters such as asterisks (`*`) or question marks (`?`) are examined and heavily restricted to prevent directory traversal or glob injection.
+- **Wildcards Are Quoted, Not Rejected**: Characters such as asterisks (`*`), question marks (`?`) and brackets (`[`) are not rejected or inspected. A token containing them is single-quoted in the normalized command, so the remote shell passes it literally to the program instead of expanding it. The parser places no restriction on path operands such as `..`; constraining which paths a command may name is the job of the rule profile (Layer C).
 
 ### Layer B: Pipeline Filter Restriction
 While standard shell piping (`|`) is generally unsafe because it allows arbitrary command execution, Aegis provides a **safe pipeline validation engine**. The engine only permits standard piping if every subsequent segment is on a pre-approved list of pure data-formatting utilities:
 - Allowed pipeline filters: `grep`, `head`, `tail`, `sort`, `uniq`, `wc`, `cut`, and `tr`.
-- **Strict Operand Rules**: To prevent an agent from reading arbitrary files using pipeline filters (e.g., `some_command | grep "secret" /etc/passwd`), the validator ensures that pipeline segments **only read from standard input (stdin)**. Any file path operand passed to a pipeline filter causes an immediate rejection.
-- **Option Constraints**: Every allowed pipeline filter has a strict list of allowed flags. For example, `tail` can only use options such as `-n` or `-c`; any dangerous flags will trigger a validation block.
+- **Strict Operand Rules**: To prevent an agent from reading arbitrary files using pipeline filters, the validator ensures that pipeline segments **only read from standard input (stdin)** and that no filter can be given a file to read. `head`, `tail`, `sort`, `uniq`, `wc` and `cut` reject any operand that is not an option, so `some_command | head /etc/passwd` is blocked. `grep` accepts exactly one pattern operand and rejects anything more, so `some_command | grep "secret" /etc/passwd` is blocked. `tr` accepts exactly two character-set operands.
+- **Option Constraints**: Every allowed pipeline filter has a strict list of allowed flags, and any flag outside that list is rejected. For example, `tail` accepts only `-q`, `-v`, `-f` and the value options `-n` and `-c`.
 
 ### Layer C: Regex Validation Matrices
-Once the command is parsed, Aegis evaluates it against the assigned **Rule Profile** from the `rules/` directory. Each profile contains several regex validation arrays:
+Once the command is parsed, Aegis evaluates the **first command** against the assigned **Rule Profile** from the `rules/` directory. Each profile contains several regex validation arrays:
 
 1. **Executable Whitelist/Blacklist**: Matches the base executable name (e.g., `^ls$`, `^docker$`).
-2. **Arguments Whitelist/Blacklist**: Evaluates the normalized space-separated argument list.
-3. **Full Command Whitelist/Blacklist**: Evaluates the entire normalized command string.
+2. **Arguments Whitelist/Blacklist**: Evaluates the normalized space-separated argument list of that first command.
+3. **Full Command Whitelist/Blacklist**: Evaluates the normalized command string of that first command.
+
+For a piped command, the profile patterns are matched against the first command only; segments after the first pipe are governed by the Layer B filter rules instead.
 
 If whitelists are configured, the command **must match** at least one pattern to proceed. If the command matches any blacklist pattern, it is **blocked immediately**.
 
@@ -150,17 +152,19 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `correlation_id` — a random 128-bit identifier generated for that tool call, so one request can be followed across logs
 - `actor` — `local-stdio`, or `key:<12 hex>` derived from the SHA-256 of the caller's bearer token; the token itself is never stored
 - `configured_host` — the alias of the host config that served the call, never a caller-supplied target
-- `operation_class` — the validated executable name (for example `uptime`), or `unclassified` when the request failed before parsing
-- `decision` — `PASS`, `FAIL`, `ERROR`, `CANCELLED` or `SYSTEM`
+- `operation_class` — the parsed executable name (for example `uptime`), or `unclassified` when the request failed before parsing or the executable name is not a plain program name
+- `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `duration_ms`, and `exit_code` when a command exited non-zero
 
-The record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
+The record has no field for the raw command, its arguments or the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters.
+
+Gateway lifecycle events such as configuration and rule reloads are recorded separately under the `aegis-system` actor.
 
 ### Caller Isolation and Revocation
 Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every SSE request. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its SSE session was established earlier.
 
 ### Output Limits
-Every host config has a per-stream capture cap, `max_output_bytes` (default `65536`, maximum `16777216`). Output beyond the cap is discarded at capture time instead of buffered, and the tool response is marked `[stdout truncated at the configured output limit]`. This keeps a chatty or hostile command from exhausting gateway memory or flooding the model context.
+Every host config has a per-stream capture cap, `max_output_bytes` (default `65536`, maximum `16777216`). Output beyond the cap is discarded at capture time instead of buffered, and the tool response is marked with the matching truncation notice (`[stdout truncated at the configured output limit]` or `[stderr truncated at the configured output limit]`). This keeps a chatty or hostile command from exhausting gateway memory or flooding the model context.
 
 ### Cancellation
 When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. The audit record for that attempt is written with decision `CANCELLED`.
@@ -204,11 +208,10 @@ chmod 600 configs/*.json
 chmod 600 keys/* 2>/dev/null || true
 ```
 
-Verify the modes the container actually sees:
+Verify the modes on the host:
 
 ```bash
 ls -l configs keys certs
-docker compose exec aegis-ssh-mcp ls -l /configs /rules /keys
 ```
 
-Read-only mounts do not change file modes; they only stop writes from inside the container. Fix modes on the host, then reload.
+The runtime image is distroless and carries no shell or `ls`, so there is nothing to exec inside the container. A read-only bind mount preserves the host's file modes, so the host listing is exactly what the container sees. Read-only mounts do not change file modes; they only stop writes from inside the container. Fix modes on the host, then reload.
