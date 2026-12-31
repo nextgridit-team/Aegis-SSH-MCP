@@ -99,8 +99,5 @@ func toolDefinitionChanged(old, next *config.HostConfig) bool {
 }
 
 func logToolEvent(action, alias string) {
-	_, err := fmt.Fprintf(os.Stderr, "[AEGIS] Tool %s: %s\n", action, toolNameForAlias(alias))
-	if err != nil {
-		return
-	}
+	_, _ = fmt.Fprintf(os.Stderr, "[AEGIS] Tool %s: %s\n", action, toolNameForAlias(alias))
 }
