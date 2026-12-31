@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -11,6 +12,9 @@ import (
 
 // testFingerprint is a syntactically valid SHA256 fingerprint (32 zero bytes).
 var testFingerprint = "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(make([]byte, 32)), "=")
+
+// otherTestFingerprint is a second valid fingerprint distinct from testFingerprint.
+var otherTestFingerprint = "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 32)), "=")
 
 func writeConfig(t *testing.T, dir, name, body string) string {
 	t.Helper()
@@ -326,6 +330,103 @@ func TestScanConfigDirFailsOnUnpinnedIdentity(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "host identity is not pinned in unpinned.json") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateDynamicConfigNormalizesIPv6PinnedHosts(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:  ConfigTypeDynamic,
+		Alias:       "linux-dynamic",
+		SSHUser:     "ops",
+		AuthMethod:  AuthMethodKey,
+		KeyPath:     "/keys/ops.pem",
+		RuleProfile: "readonly-safe",
+		PinnedHosts: map[string]string{"[2001:DB8:0:0:0:0:0:10]": testFingerprint},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate dynamic config: %v", err)
+	}
+
+	for _, spelling := range []string{
+		"2001:db8::10",
+		"[2001:db8::10]",
+		"2001:0db8:0000:0000:0000:0000:0000:0010",
+	} {
+		fingerprint, err := cfg.FingerprintFor(spelling)
+		if err != nil {
+			t.Fatalf("fingerprint for %q: %v", spelling, err)
+		}
+		if fingerprint != testFingerprint {
+			t.Fatalf("unexpected fingerprint for %q: %q", spelling, fingerprint)
+		}
+	}
+}
+
+func TestFingerprintForRejectsOtherIPv6SpellingOfPinnedHost(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:  ConfigTypeDynamic,
+		PinnedHosts: map[string]string{"2001:db8::10": testFingerprint},
+	}
+
+	if _, err := cfg.FingerprintFor("2001:db8::11"); err == nil {
+		t.Fatal("expected an unpinned IPv6 address to be refused")
+	}
+	if _, err := cfg.FingerprintFor("[2001:db8::10]"); err != nil {
+		t.Fatalf("expected bracketed pinned IPv6 address to resolve: %v", err)
+	}
+}
+
+func TestValidateDynamicConfigRejectsConflictingIPv6PinnedSpellings(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HostConfig{
+		ConfigType:  ConfigTypeDynamic,
+		Alias:       "linux-dynamic",
+		SSHUser:     "ops",
+		AuthMethod:  AuthMethodKey,
+		KeyPath:     "/keys/ops.pem",
+		RuleProfile: "readonly-safe",
+		PinnedHosts: map[string]string{
+			"2001:db8::10":   testFingerprint,
+			"[2001:DB8::10]": otherTestFingerprint,
+		},
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("expected conflicting fingerprints for one address to be refused")
+	}
+	if !strings.Contains(err.Error(), "conflicting fingerprints") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadHostConfigAcceptsBracketedIPv6HostIP(t *testing.T) {
+	t.Parallel()
+
+	for _, hostIP := range []string{"2001:db8::10", "[2001:db8::10]", "[2001:0DB8:0:0:0:0:0:10]"} {
+		dir := t.TempDir()
+		path := writeConfig(t, dir, "host.json", `{
+  "alias": "test-host",
+  "host_ip": "`+hostIP+`",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "`+testFingerprint+`"
+}`)
+		cfg, err := LoadHostConfig(path)
+		if err != nil {
+			t.Fatalf("load host config with host_ip %q: %v", hostIP, err)
+		}
+		if cfg.HostIP != "2001:db8::10" {
+			t.Fatalf("expected normalized host_ip, got %q", cfg.HostIP)
+		}
 	}
 }
 

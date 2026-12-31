@@ -87,23 +87,56 @@ func startFixtureServer(t *testing.T, hostKey gossh.Signer, authorize gossh.Publ
 
 func startFixtureServerWithDelay(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, output string, delay time.Duration) *fixtureServer {
 	t.Helper()
+	return startFixtureServerWithOptions(t, hostKey, authorize, fixtureOptions{output: output, delay: delay})
+}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+// fixtureOptions configures an in-process SSH fixture.  An empty listenAddr
+// selects IPv4 loopback on a system-assigned port.
+type fixtureOptions struct {
+	listenAddr string
+	output     string
+	delay      time.Duration
+}
+
+func startFixtureServerWithOptions(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, opts fixtureOptions) *fixtureServer {
+	t.Helper()
+
+	listenAddr := opts.listenAddr
+	if listenAddr == "" {
+		listenAddr = "127.0.0.1:0"
+	}
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "tcp", listenAddr)
 	if err != nil {
-		t.Fatalf("listen: %v", err)
+		t.Fatalf("listen %s: %v", listenAddr, err)
 	}
 
 	server := &fixtureServer{
 		listener:  listener,
 		hostKey:   hostKey,
 		authorize: authorize,
-		output:    output,
-		delay:     delay,
+		output:    opts.output,
+		delay:     opts.delay,
 	}
 	go server.serve()
 	t.Cleanup(func() { _ = listener.Close() })
 
 	return server
+}
+
+// skipUnlessIPv6Loopback skips a test only when this machine cannot listen on
+// the IPv6 loopback address.
+func skipUnlessIPv6Loopback(t *testing.T) {
+	t.Helper()
+
+	var lc net.ListenConfig
+	probe, err := lc.Listen(t.Context(), "tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback is not available: %v", err)
+	}
+	if err := probe.Close(); err != nil {
+		t.Fatalf("close IPv6 probe listener: %v", err)
+	}
 }
 
 func (s *fixtureServer) addr() string { return s.listener.Addr().String() }
@@ -389,6 +422,130 @@ func TestExecuteRefusesUnpinnedDynamicHostBeforeDialing(t *testing.T) {
 	accepts, _, execs := server.counters()
 	if accepts != 0 || execs != 0 {
 		t.Fatalf("gateway dialed an unpinned host: accepts=%d execs=%d", accepts, execs)
+	}
+}
+
+func TestExecuteConnectsToIPv6FixedHostWithAnySpelling(t *testing.T) {
+	t.Parallel()
+
+	skipUnlessIPv6Loopback(t)
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServerWithOptions(t, hostKey.signer, clientKey.public, fixtureOptions{
+		listenAddr: "[::1]:0",
+		output:     "up 4 days",
+	})
+	keyPath := writeKeyFile(t, clientKey)
+	fingerprint := gossh.FingerprintSHA256(hostKey.public)
+
+	for _, hostIP := range []string{"::1", "[::1]", "0:0:0:0:0:0:0:1", "[0:0:0:0:0:0:0:1]"} {
+		cfg := fixedHostConfig(t, server.addr(), keyPath, fingerprint)
+		cfg.HostIP = hostIP
+
+		result, err := Execute(cfg, "uptime")
+		if err != nil {
+			t.Fatalf("execute with host_ip %q: %v", hostIP, err)
+		}
+		if result.Stdout != "up 4 days" {
+			t.Fatalf("unexpected stdout for host_ip %q: %q", hostIP, result.Stdout)
+		}
+	}
+}
+
+func TestExecuteMatchesIPv6PinnedHostAcrossSpellings(t *testing.T) {
+	t.Parallel()
+
+	skipUnlessIPv6Loopback(t)
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServerWithOptions(t, hostKey.signer, clientKey.public, fixtureOptions{
+		listenAddr: "[::1]:0",
+		output:     "up 5 days",
+	})
+	keyPath := writeKeyFile(t, clientKey)
+	_, portText, err := net.SplitHostPort(server.addr())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	fingerprint := gossh.FingerprintSHA256(hostKey.public)
+	for _, hostIP := range []string{"::1", "[::1]", "0000:0000:0000:0000:0000:0000:0000:0001"} {
+		cfg := &config.HostConfig{
+			ConfigType:  config.ConfigTypeDynamic,
+			Alias:       "ipv6-dynamic",
+			HostIP:      hostIP,
+			SSHPort:     port,
+			SSHUser:     "operator",
+			AuthMethod:  config.AuthMethodKey,
+			KeyPath:     keyPath,
+			RuleProfile: "readonly-safe",
+			PinnedHosts: map[string]string{
+				"[0:0:0:0:0:0:0:1]": fingerprint,
+			},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("validate dynamic config: %v", err)
+		}
+
+		result, err := Execute(cfg, "uptime")
+		if err != nil {
+			t.Fatalf("execute with host_ip %q: %v", hostIP, err)
+		}
+		if result.Stdout != "up 5 days" {
+			t.Fatalf("unexpected stdout for host_ip %q: %q", hostIP, result.Stdout)
+		}
+	}
+}
+
+func TestExecuteRefusesUnpinnedIPv6HostBeforeDialing(t *testing.T) {
+	t.Parallel()
+
+	skipUnlessIPv6Loopback(t)
+	hostKey := newTestKey(t)
+	clientKey := newTestKey(t)
+	server := startFixtureServerWithOptions(t, hostKey.signer, clientKey.public, fixtureOptions{
+		listenAddr: "[::1]:0",
+		output:     "should never run",
+	})
+	keyPath := writeKeyFile(t, clientKey)
+	_, portText, err := net.SplitHostPort(server.addr())
+	if err != nil {
+		t.Fatalf("split addr: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	cfg := &config.HostConfig{
+		ConfigType:  config.ConfigTypeDynamic,
+		Alias:       "ipv6-dynamic",
+		HostIP:      "[0:0:0:0:0:0:0:1]",
+		SSHPort:     port,
+		SSHUser:     "operator",
+		AuthMethod:  config.AuthMethodKey,
+		KeyPath:     keyPath,
+		RuleProfile: "readonly-safe",
+		PinnedHosts: map[string]string{
+			"2001:db8::10": gossh.FingerprintSHA256(hostKey.public),
+		},
+	}
+
+	_, err = Execute(cfg, "uptime")
+	if err == nil {
+		t.Fatal("expected an unpinned host error")
+	}
+	if !strings.Contains(err.Error(), "has no pinned host key") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	accepts, auths, execs := server.counters()
+	if accepts != 0 || auths != 0 || execs != 0 {
+		t.Fatalf("gateway dialed an unpinned IPv6 host: accepts=%d auths=%d execs=%d", accepts, auths, execs)
 	}
 }
 
