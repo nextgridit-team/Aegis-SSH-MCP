@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"aegis-ssh-mcp/internal/config"
@@ -161,19 +162,27 @@ func TestToolsListMetadataIsPinned(t *testing.T) {
 	if hostSchema["type"] != "object" {
 		t.Fatalf("unexpected host inputSchema type: %v", hostSchema["type"])
 	}
-	if !reflect.DeepEqual(hostSchema["required"], []any{"command"}) {
+	if !reflect.DeepEqual(hostSchema["required"], []any{"command", "reason"}) {
 		t.Fatalf("unexpected host inputSchema required list: %v", hostSchema["required"])
 	}
 	properties, ok := hostSchema["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("host inputSchema has no properties object: %v", hostSchema)
 	}
-	if len(properties) != 1 {
+	if len(properties) != 2 {
 		t.Fatalf("fixed host tool exposes unexpected properties: %v", properties)
 	}
 	commandProperty, ok := properties["command"].(map[string]any)
 	if !ok || commandProperty["type"] != "string" {
 		t.Fatalf("unexpected command property: %v", properties["command"])
+	}
+	reasonProperty, ok := properties["reason"].(map[string]any)
+	if !ok || reasonProperty["type"] != "string" {
+		t.Fatalf("unexpected reason property: %v", properties["reason"])
+	}
+	description, ok := reasonProperty["description"].(string)
+	if !ok || !strings.Contains(description, "must not contain secrets") {
+		t.Fatalf("reason property description does not warn about secrets: %q", description)
 	}
 }
 
@@ -198,8 +207,7 @@ func TestDynamicHostToolCarriesHostRiskAnnotations(t *testing.T) {
 	if !ok {
 		t.Fatalf("dynamic host tool has no inputSchema object: %v", tool)
 	}
-	if !reflect.DeepEqual(schema["required"], []any{"command", "host"}) &&
-		!reflect.DeepEqual(schema["required"], []any{"host", "command"}) {
+	if !reflect.DeepEqual(schema["required"], []any{"host", "command", "reason"}) {
 		t.Fatalf("unexpected dynamic host required list: %v", schema["required"])
 	}
 }
