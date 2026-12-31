@@ -102,7 +102,7 @@ The Aegis container image is built to provide maximum containment. It relies on 
 
 ```dockerfile
 # Stage 1: Build static Go binary
-FROM golang:1.23-alpine AS builder
+FROM golang:1.27-alpine AS builder
 ...
 RUN CGO_ENABLED=0 go build -ldflags="-w -s -extldflags=-static" ...
 
