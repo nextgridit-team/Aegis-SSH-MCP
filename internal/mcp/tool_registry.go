@@ -31,6 +31,7 @@ func (a *AegisServer) hostTool(cfg *config.HostConfig) server.ServerTool {
 			"The command to execute on the remote host. Aegis parses it into argv, validates the executable and arguments, then executes a normalized shell-safe form. Pipes through safe text filters like grep/head/tail are supported. Redirects, chaining, and command substitution are intentionally blocked.",
 		),
 	))
+	toolOptions = append(toolOptions, reasonToolOption(cfg))
 
 	return server.ServerTool{
 		Tool:    mcp.NewTool(toolNameForAlias(cfg.Alias), toolOptions...),
@@ -95,7 +96,8 @@ func toolDefinitionChanged(old, next *config.HostConfig) bool {
 		old.SSHUser != next.SSHUser ||
 		old.SSHPort != next.SSHPort ||
 		old.HostIP != next.HostIP ||
-		old.RuleProfile != next.RuleProfile
+		old.RuleProfile != next.RuleProfile ||
+		old.RequiresReason() != next.RequiresReason()
 }
 
 func logToolEvent(action, alias string) {
