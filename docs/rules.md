@@ -65,7 +65,7 @@ A rule file looks like this:
     "^(|/etc/hostname)$"
   ],
   "whitelist_regex": [
-    "^ls(\\s|$)",
+    "^ls(\\s+.*)?$",
     "^cat\\s+/etc/hostname$"
   ],
   "executable_blacklist_regex": [
@@ -198,6 +198,20 @@ Important behavior:
 - Blacklists always run before whitelists.
 - If a whitelist section exists and nothing matches, the command is blocked.
 - If a whitelist section is empty or omitted, that layer does not restrict anything.
+- Whitelist patterns must match the complete value, so they start with `^` and end with `$`. List the operands a command may take inside the pattern; do not stop a pattern after the command name.
+- Any command argument that contains a `..` path segment is refused for every profile before the profile rules are checked. This includes a value written after `=`. Use an absolute path without parent-directory segments instead.
+
+## Pattern Anchoring and Path Arguments
+
+Every bundled profile uses whitelist patterns anchored at both ends. Each pattern names the subcommand, options, and operands it accepts:
+
+- A command that takes no arguments ends at `$`, for example `^whoami$`.
+- A command with flags or operands lists them in the pattern, for example `^df(\\s+.*)?$` or `^ls\\s+\\S+(\\s+.*)?$`.
+- A single-path command lists one path operand, for example `^cat\\s+/var/log/\\S+$`. Extra operands are refused.
+- `hostname` accepts only read-only options, not a new name; `date` accepts only display options; `ip` accepts only read-only `show`, `list`, and `get` forms.
+- In `logs-readonly`, `find` excludes actions that execute commands or write files, and `grep`/`zgrep` refuse pattern-file options.
+
+If a host previously ran a command with extra operands, an option form outside the pattern, or a relative path containing `..`, the profile now refuses it. Use the exact documented operands and an absolute path under the allowed directory.
 
 ## What the Rules Match Against
 
@@ -223,7 +237,7 @@ The safest pattern is:
 
 1. Use `executable_whitelist_regex` to keep the allowed executable set small.
 2. Use `arguments_whitelist_regex` to limit flags or subcommands.
-3. Use `whitelist_regex` when you need to constrain the full command shape.
+3. Use `whitelist_regex` when you need to constrain the full command shape; anchor every allow pattern at both ends and name each operand it permits.
 4. Use blacklists to catch broad escape hatches and shell operators.
 
 ## Example Profiles
@@ -240,10 +254,10 @@ The safest pattern is:
     "^df$"
   ],
   "whitelist_regex": [
-    "^hostname(\\s|$)",
-    "^whoami(\\s|$)",
-    "^uname(\\s|$)",
-    "^df(\\s|$)"
+    "^hostname$",
+    "^whoami$",
+    "^uname(\\s+--?[A-Za-z][A-Za-z0-9-]*)*$",
+    "^df(\\s+.*)?$"
   ],
   "blacklist_regex": [
     ";",
@@ -264,8 +278,8 @@ The safest pattern is:
     "^docker$"
   ],
   "whitelist_regex": [
-    "^docker\\s+(ps|images|inspect|logs)(\\s|$)",
-    "^docker\\s+compose\\s+(ps|logs|config)(\\s|$)"
+    "^docker\\s+(ps|images|inspect|logs)(\\s+.*)?$",
+    "^docker\\s+compose\\s+(ps|logs|config)(\\s+.*)?$"
   ],
   "arguments_blacklist_regex": [
     "(^|\\s)--privileged(\\s|$)",
@@ -298,9 +312,32 @@ Better:
 
 ```json
 "whitelist_regex": [
-  "^docker\\s+(ps|images|inspect|logs)(\\s|$)"
+  "^docker\\s+(ps|images|inspect|logs)(\\s+.*)?$"
 ]
 ```
+
+### Leaving an allow pattern open at the end
+
+Bad:
+
+```json
+"whitelist_regex": [
+  "^ls(\\s|$)"
+]
+```
+
+This matches only the start of the command and accepts any trailing text.
+
+Better:
+
+```json
+"whitelist_regex": [
+  "^ls(\\s+.*)?$",
+  "^whoami$"
+]
+```
+
+The first pattern names the trailing operands it allows; the second allows no operands at all.
 
 ### Forgetting that regexes are exact patterns
 
