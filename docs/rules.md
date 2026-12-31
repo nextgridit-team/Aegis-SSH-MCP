@@ -377,7 +377,7 @@ If a rule file fails to load, fix the syntax and save it again.
 If a command is blocked:
 
 1. Check which `rule_profile` the host config uses.
-2. Look at the Aegis error message. It tells you which layer failed.
+2. Look at the Aegis error message. It names the layer that failed, and for a pipeline filter the segment and the argument position; it does not repeat the rejected option or executable text.
 3. Compare the requested command to the normalized command shape your regex expects.
 4. Tighten the allowlist first, then add blacklist coverage for obvious escape paths.
 

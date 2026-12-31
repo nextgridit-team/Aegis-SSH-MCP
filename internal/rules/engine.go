@@ -227,7 +227,7 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		if re.MatchString(cmd.Executable) {
 			return ValidationResult{
 				Passed: false,
-				Reason: fmt.Sprintf("%s executable %q matches blacklist pattern /%s/", label, cmd.Executable, re.String()),
+				Reason: fmt.Sprintf("%s executable matches blacklist pattern /%s/", label, re.String()),
 			}
 		}
 	}
@@ -346,7 +346,7 @@ func validatePipelineFilterSegment(seg command.Segment, position int) Validation
 	default:
 		return ValidationResult{
 			Passed: false,
-			Reason: fmt.Sprintf("%s executable %q is not an allowed pipeline filter", scope, seg.Executable),
+			Reason: fmt.Sprintf("%s executable is not an allowed pipeline filter", scope),
 		}
 	}
 }
@@ -357,6 +357,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		position := i + 1
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			patternCount++
 			continue
@@ -370,7 +371,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 			if i >= len(args) {
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q requires a value", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d requires a value", scope, position),
 				}
 			}
 			continue
@@ -378,7 +379,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 			if strings.HasPrefix(arg, "--") {
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q is not allowed for grep pipeline filters", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d is not allowed for grep pipeline filters", scope, position),
 				}
 			}
 			for _, ch := range arg[1:] {
@@ -388,7 +389,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 				default:
 					return ValidationResult{
 						Passed: false,
-						Reason: fmt.Sprintf("%s option %q is not allowed for grep pipeline filters", scope, arg),
+						Reason: fmt.Sprintf("%s option at argument %d is not allowed for grep pipeline filters", scope, position),
 					}
 				}
 			}
@@ -409,6 +410,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 	args := seg.Args
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		position := i + 1
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			return ValidationResult{
 				Passed: false,
@@ -421,7 +423,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 			if i >= len(args) {
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q requires a value", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d requires a value", scope, position),
 				}
 			}
 			continue
@@ -433,7 +435,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 		if strings.HasPrefix(arg, "--") {
 			return ValidationResult{
 				Passed: false,
-				Reason: fmt.Sprintf("%s option %q is not allowed for %s pipeline filters", scope, arg, seg.Executable),
+				Reason: fmt.Sprintf("%s option at argument %d is not allowed for %s pipeline filters", scope, position, seg.Executable),
 			}
 		}
 
@@ -448,7 +450,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 		if !validCombined {
 			return ValidationResult{
 				Passed: false,
-				Reason: fmt.Sprintf("%s option %q is not allowed for %s pipeline filters", scope, arg, seg.Executable),
+				Reason: fmt.Sprintf("%s option at argument %d is not allowed for %s pipeline filters", scope, position, seg.Executable),
 			}
 		}
 	}
@@ -462,6 +464,7 @@ func validatePipelineTR(seg command.Segment, scope string) ValidationResult {
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		position := i + 1
 		if strings.HasPrefix(arg, "-") && arg != "-" && operands == 0 {
 			switch arg {
 			case "-d", "-s", "-c":
@@ -469,7 +472,7 @@ func validatePipelineTR(seg command.Segment, scope string) ValidationResult {
 			default:
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q is not allowed for tr pipeline filters", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d is not allowed for tr pipeline filters", scope, position),
 				}
 			}
 		}
