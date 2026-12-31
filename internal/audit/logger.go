@@ -36,8 +36,9 @@ type Entry struct {
 	// ConfiguredHost is the alias of the host config that served the call,
 	// never the caller-supplied target argument.
 	ConfiguredHost string `json:"configured_host,omitempty"`
-	// OperationClass is the validated executable name (for example "uptime"),
-	// or "unclassified" when the request could not be parsed.
+	// OperationClass is the parsed executable name (for example "uptime"),
+	// or "unclassified" when the request could not be parsed or the name is
+	// not a plain program name.
 	OperationClass string `json:"operation_class"`
 	// Decision is one of: PASS | FAIL | ERROR | CANCELLED | SYSTEM.
 	Decision string `json:"decision"`

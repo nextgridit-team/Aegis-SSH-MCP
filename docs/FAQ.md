@@ -86,7 +86,7 @@ The audit record includes:
 - correlation ID (unique per tool call)
 - actor (the local stdio channel, or a non-reversible label derived from the caller's bearer token)
 - configured host alias
-- operation class (the validated executable, or `unclassified`)
+- operation class (the parsed executable name, or `unclassified`)
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
 - duration, and the exit code when a command exited non-zero
 
