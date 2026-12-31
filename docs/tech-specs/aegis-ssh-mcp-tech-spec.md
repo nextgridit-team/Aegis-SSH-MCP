@@ -424,18 +424,13 @@ Behavior:
 
 - config changes trigger a full config rescan
 - rule changes trigger a full rules reload
-- host config updates refresh live config without duplicating the MCP tool registration
-- config type changes for an existing alias update the stored config, but clients may need to refresh their tool schema
-- removed hosts are deleted from the in-memory registry
+- host config updates refresh live config and replace the live MCP tool description and arguments
+- adding a host registers its MCP tool without restarting Aegis
+- removing a host deletes it from the in-memory registry and from the live MCP tool list
+- adding, changing or removing a host sends `notifications/tools/list_changed` to connected sessions, and the server advertises `tools.listChanged`
 - token-to-host mappings are rebuilt on every config sync
 - host-endpoint routing is rebuilt on every config sync
 - active SSE sessions pick up those token mapping changes on the next request
-
-Known limitation:
-
-- upstream MCP tool removal behavior is limited
-- if a host config is removed, some clients may keep showing the old tool name until they refresh
-- calls still fail safely because the backing config is removed
 
 ## Container and Deployment Model
 
