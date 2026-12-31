@@ -11,17 +11,20 @@ import (
 
 	"aegis-ssh-mcp/internal/audit"
 	aegismcp "aegis-ssh-mcp/internal/mcp"
+	"aegis-ssh-mcp/internal/version"
 )
 
-const banner = `
+// bannerFormat renders the start banner with the build version from the
+// version package, so the banner always matches aegis_status and initialize.
+const bannerFormat = `
 =============================================
-           Aegis-SSH-MCP v1.0.0
+           Aegis-SSH-MCP %s
    Secure MCP Gateway for SSH Infrastructure
 =============================================
 `
 
 func main() {
-	fmt.Fprint(os.Stderr, banner)
+	fmt.Fprintf(os.Stderr, bannerFormat, version.Version)
 
 	logger := audit.New()
 	configsDir := resolveDir("AEGIS_CONFIGS_DIR", "configs", "/configs")

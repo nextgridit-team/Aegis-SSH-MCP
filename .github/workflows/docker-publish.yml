@@ -40,11 +40,13 @@ jobs:
           rendered="$(AEGIS_IMAGE="ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}" docker compose config)"
           printf '%s\n' "$rendered" | grep -F "image: ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}"
       - name: Build the runtime image
-        run: docker build --tag mcp-check .
+        run: docker build --build-arg "AEGIS_VERSION=sha-${GITHUB_SHA}" --tag mcp-check .
       - name: Check the packaged MCP protocol over stdio
+        env:
+          AEGIS_VERSION: sha-${{ github.sha }}
         run: |
           python3 - <<'PYTHON'
-          import json, subprocess
+          import json, os, subprocess
           request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                      "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                                 "clientInfo": {"name": "ci", "version": "1"}}}
@@ -53,6 +55,10 @@ jobs:
                                  check=True, timeout=30)
           messages = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
           assert any(m.get("id") == 1 and m.get("result", {}).get("serverInfo") for m in messages), messages
+          version = os.environ["AEGIS_VERSION"]
+          info = next(m["result"]["serverInfo"] for m in messages if m.get("id") == 1)
+          assert info.get("version") == version, (info, version)
+          assert version in reply.stderr, reply.stderr
           PYTHON
 
   publish:
@@ -92,6 +98,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            AEGIS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('sha-{0}', github.sha) }}
       - name: Verify the registry serves this commit
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}

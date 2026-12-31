@@ -20,6 +20,7 @@ import (
 	"aegis-ssh-mcp/internal/config"
 	"aegis-ssh-mcp/internal/rules"
 	sshexec "aegis-ssh-mcp/internal/ssh"
+	"aegis-ssh-mcp/internal/version"
 )
 
 // AegisServer owns the MCP server, the rule engine, the config registry,
@@ -53,7 +54,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	}
 
 	hooks := &server.Hooks{}
-	mcpSrv := server.NewMCPServer("Aegis-SSH-MCP", "1.0.0", server.WithHooks(hooks))
+	mcpSrv := server.NewMCPServer("Aegis-SSH-MCP", version.Version, server.WithHooks(hooks))
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -286,24 +287,31 @@ func (a *AegisServer) registerIntrospectionTool() {
 		}
 		a.mu.RUnlock()
 
-		visibleAliases := visibleAliasesForContext(ctx, aliases)
-		visibleLabel := strings.Join(visibleAliases, ", ")
-		if visibleLabel == "" {
-			visibleLabel = "none"
-		}
-
-		msg := fmt.Sprintf(
-			"Aegis-SSH-MCP v1.0.0\n"+
-				"Uptime        : %s\n"+
-				"Hosts         : %d (%s)\n"+
-				"Rule profiles : %v\n",
-			time.Since(start).Round(time.Second),
-			len(visibleAliases),
-			visibleLabel,
-			a.ruleEngine.ProfileNames(),
-		)
+		msg := statusMessage(start, visibleAliasesForContext(ctx, aliases), a.ruleEngine.ProfileNames())
 		return mcp.NewToolResultText(msg), nil
 	})
+}
+
+// statusMessage assembles the aegis_status answer. The version line reads the
+// build version from the version package so it always matches the start banner
+// and the initialize serverInfo.
+func statusMessage(start time.Time, visibleAliases []string, profiles []string) string {
+	visibleLabel := strings.Join(visibleAliases, ", ")
+	if visibleLabel == "" {
+		visibleLabel = "none"
+	}
+
+	return fmt.Sprintf(
+		"Aegis-SSH-MCP %s\n"+
+			"Uptime        : %s\n"+
+			"Hosts         : %d (%s)\n"+
+			"Rule profiles : %v\n",
+		version.Version,
+		time.Since(start).Round(time.Second),
+		len(visibleAliases),
+		visibleLabel,
+		profiles,
+	)
 }
 
 // makeToolHandler returns the ToolHandlerFunc for a specific host alias.
