@@ -172,9 +172,18 @@ folder. It downloads the Compose file and rule profiles for the selected image
 tag, replaces unmodified rule profiles and keeps configs, keys, tokens and rule
 profiles you changed (it says which changed profiles it kept). It then pulls
 the image and restarts the gateway. Use `--version <tag>` to move to a specific
-published tag; without `--version` the existing tag in `.env` is pulled again. An
-`AEGIS_IMAGE` pinned to a digest (`ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:...`)
-is kept unchanged on a rerun; pass `--version <tag>` to move it to a published tag.
+published tag; without `--version` the existing tag in `.env` is pulled again.
+
+An `AEGIS_IMAGE` pinned to a digest (`ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:...`)
+freezes the installation. A rerun keeps the pinned image, `rules/`,
+`.rules.sha256` and `docker-compose.yml` unchanged, downloads nothing from
+`main`, and only pulls the pinned image and restarts the gateway; the script
+says when it keeps the pin. Pass `--version <tag>` to move to a published tag:
+that run downloads the Compose file and rule profiles for the tag again.
+
+If the `AEGIS_IMAGE` value in `.env` is not a tag or a valid digest for this
+image (a mistyped digest, another image name or a missing value), the script
+prints a warning naming the value and continues with `latest`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/install.sh | sh
@@ -183,7 +192,8 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/
 If the download of an image fails, nothing is lost: the message prints the
 `docker compose pull && docker compose up -d` command to continue. If you want
 to pin a digest, edit `AEGIS_IMAGE` in `.env` as described below and run the
-manual upgrade steps; a later installer run keeps that digest.
+manual upgrade steps; a later installer run keeps that digest, the installed
+rule profiles and the Compose file.
 
 ### Manual upgrade
 

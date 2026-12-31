@@ -93,7 +93,7 @@ usage() {
         "--fingerprint: a scanned host key is never trusted on its own." \
         "The script never uses sudo, never installs Docker or other software, and publishes the" \
         "gateway on 127.0.0.1 only. Running it again updates the image and keeps configs, keys," \
-        "tokens and changed rule profiles."
+        "tokens and changed rule profiles. A digest-pinned AEGIS_IMAGE is kept, together with the installed rule profiles and docker-compose.yml."
 }
 
 usage_error() {
@@ -625,6 +625,14 @@ read_env_value() {
     sed -n "s/^$1=//p" "$AEGIS_INSTALL_DIR/.env" 2>/dev/null | tail -n 1
 }
 
+warn_unrecognised_image() {
+    image_value=$1
+    if [ -z "$image_value" ]; then
+        image_value="(not set)"
+    fi
+    warn "The AEGIS_IMAGE value \"$image_value\" in $AEGIS_INSTALL_DIR/.env is not an image tag or digest for $AEGIS_IMAGE_NAME. Using ${AEGIS_IMAGE_NAME}:latest instead; pass --version <tag> to choose a published tag."
+}
+
 existing_settings() {
     AEGIS_EXISTING_PORT=$(read_env_value AEGIS_SSE_PORT)
     case "$AEGIS_EXISTING_PORT" in
@@ -642,23 +650,28 @@ existing_settings() {
             "${AEGIS_IMAGE_NAME}@sha256:"?*)
                 existing_digest=${existing_image#"${AEGIS_IMAGE_NAME}@sha256:"}
                 case "$existing_digest" in
-                    *[!0-9a-f]*) AEGIS_EFFECTIVE_VERSION="latest" ;;
+                    *[!0-9a-f]*)
+                        warn_unrecognised_image "$existing_image"
+                        AEGIS_EFFECTIVE_VERSION="latest"
+                        ;;
                     *)
                         if [ "${#existing_digest}" -eq 64 ]; then
                             AEGIS_DIGEST_PIN=1
                             AEGIS_PINNED_IMAGE=$existing_image
                         else
+                            warn_unrecognised_image "$existing_image"
                             AEGIS_EFFECTIVE_VERSION="latest"
                         fi
                         ;;
                 esac
                 ;;
             *)
+                warn_unrecognised_image "$existing_image"
                 AEGIS_EFFECTIVE_VERSION="latest"
                 ;;
         esac
         if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
-            printf 'Aegis-SSH-MCP is pinned to the image digest %s; keeping it. Pass --version <tag> to move to a published tag.\n' "$AEGIS_PINNED_IMAGE"
+            printf 'Aegis-SSH-MCP is pinned to the image digest %s; keeping it, and keeping the installed rule profiles and docker-compose.yml unchanged. Pass --version <tag> to move to a published tag.\n' "$AEGIS_PINNED_IMAGE"
         fi
     fi
     if [ "$AEGIS_PORT_SET" = 1 ] && [ "$AEGIS_PORT" != "$AEGIS_EXISTING_PORT" ]; then
@@ -668,8 +681,8 @@ existing_settings() {
 
 resolve_version() {
     if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+        # A digest pin freezes the installation: no file is downloaded from main.
         AEGIS_IMAGE=$AEGIS_PINNED_IMAGE
-        AEGIS_FILE_REF="main"
         return 0
     fi
     if [ -z "$AEGIS_EFFECTIVE_VERSION" ]; then
@@ -1542,22 +1555,40 @@ install_add_host() {
     AEGIS_NEW_TOKEN=""
 }
 
-update_existing() {
+update_existing_pinned() {
+    # Keep the installed rule profiles, .rules.sha256 and docker-compose.yml:
+    # the pin freezes the installation, and --version <tag> moves it.
     prepare_stage
-    download_compose
-    download_rules
     write_compose_override
     write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
-    if ! mv -f "$AEGIS_STAGE/docker-compose.yml" "$AEGIS_INSTALL_DIR/docker-compose.yml"; then
-        die "Could not update docker-compose.yml in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
-    fi
     if ! mv -f "$AEGIS_STAGE/compose.local.yaml" "$AEGIS_INSTALL_DIR/compose.local.yaml"; then
         die "Could not update compose.local.yaml in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
     fi
     if ! mv -f "$AEGIS_STAGE/.env" "$AEGIS_INSTALL_DIR/.env"; then
         die "Could not update .env in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
     fi
-    update_rules
+}
+
+update_existing() {
+    if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+        update_existing_pinned
+    else
+        prepare_stage
+        download_compose
+        download_rules
+        write_compose_override
+        write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
+        if ! mv -f "$AEGIS_STAGE/docker-compose.yml" "$AEGIS_INSTALL_DIR/docker-compose.yml"; then
+            die "Could not update docker-compose.yml in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
+        fi
+        if ! mv -f "$AEGIS_STAGE/compose.local.yaml" "$AEGIS_INSTALL_DIR/compose.local.yaml"; then
+            die "Could not update compose.local.yaml in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
+        fi
+        if ! mv -f "$AEGIS_STAGE/.env" "$AEGIS_INSTALL_DIR/.env"; then
+            die "Could not update .env in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
+        fi
+        update_rules
+    fi
     pull_image
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
     first_alias=""
@@ -1595,7 +1626,11 @@ run_install() {
             return 0
         fi
         if [ "$AEGIS_DRY_RUN" = 1 ]; then
-            printf 'Dry run: Aegis-SSH-MCP is already installed in %s. Would pull image %s and keep configs, keys, tokens and changed rule profiles.\n' "$AEGIS_INSTALL_DIR" "$AEGIS_IMAGE"
+            if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+                printf 'Dry run: Aegis-SSH-MCP is already installed in %s and pinned to the image digest %s. Would pull that image and keep configs, keys, tokens, rules and docker-compose.yml.\n' "$AEGIS_INSTALL_DIR" "$AEGIS_IMAGE"
+            else
+                printf 'Dry run: Aegis-SSH-MCP is already installed in %s. Would pull image %s and keep configs, keys, tokens and changed rule profiles.\n' "$AEGIS_INSTALL_DIR" "$AEGIS_IMAGE"
+            fi
             return 0
         fi
         update_existing

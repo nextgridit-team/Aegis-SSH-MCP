@@ -884,16 +884,85 @@ class InstallScriptTests(unittest.TestCase):
         ]
         env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        second = self.run_script("--dir", str(target))
+        alt_rules = self.root / "alt-pinned-rules"
+        alt_rules.mkdir()
+        for path in (ROOT / "rules").iterdir():
+            data = path.read_text(encoding="utf-8")
+            if path.name == "readonly-safe.json":
+                data += "\n"
+            (alt_rules / path.name).write_text(data, encoding="utf-8")
+        alt_compose = self.root / "alt-pinned-compose.yml"
+        alt_compose.write_bytes(self.compose_source.read_bytes() + b"# alternate\n")
+        self.assertNotEqual(
+            (alt_rules / "readonly-safe.json").read_bytes(),
+            (target / "rules" / "readonly-safe.json").read_bytes(),
+        )
+        self.assertNotEqual(alt_compose.read_bytes(), (target / "docker-compose.yml").read_bytes())
+
+        rules_before = self.snapshot(target / "rules")
+        manifest_before = (target / ".rules.sha256").read_bytes()
+        compose_before = (target / "docker-compose.yml").read_bytes()
+        self.log.unlink()
+
+        second = self.run_script(
+            "--dir", str(target),
+            extra_env={"STUB_RULES_SOURCE": str(alt_rules), "STUB_COMPOSE_SOURCE": str(alt_compose)},
+        )
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], pinned)
-        self.assertIn(f"pinned to the image digest {pinned}; keeping it", second.stdout)
+        self.assertIn(
+            f"pinned to the image digest {pinned}; keeping it, and keeping the installed rule profiles and docker-compose.yml unchanged",
+            second.stdout,
+        )
         self.assertIn("--version <tag>", second.stdout)
-        self.assertGreaterEqual(self.log_text().count("docker compose pull"), 2)
+        self.assertGreaterEqual(self.log_text().count("docker compose pull"), 1)
+        self.assertNotIn("raw.githubusercontent.com", self.log_text(), "a pinned rerun downloads nothing from main")
+        self.assertEqual(self.snapshot(target / "rules"), rules_before)
+        self.assertEqual((target / ".rules.sha256").read_bytes(), manifest_before)
+        self.assertEqual((target / "docker-compose.yml").read_bytes(), compose_before)
 
-        third = self.run_script("--dir", str(target), "--version", "v3.0.0")
+        third = self.run_script(
+            "--dir", str(target), "--version", "v3.0.0",
+            extra_env={"STUB_RULES_SOURCE": str(alt_rules), "STUB_COMPOSE_SOURCE": str(alt_compose)},
+        )
         self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
         self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], f"{IMAGE_NAME}:v3.0.0")
+        self.assertEqual(
+            (target / "rules" / "readonly-safe.json").read_bytes(),
+            (alt_rules / "readonly-safe.json").read_bytes(),
+        )
+        self.assertEqual((target / "docker-compose.yml").read_bytes(), alt_compose.read_bytes())
+
+    def test_unrecognised_image_value_warns_and_uses_latest(self):
+        target = self.root / "install-bad-image"
+        first = self.run_script(*self.host_args(target))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        env_path = target / ".env"
+        original_lines = env_path.read_text(encoding="utf-8").splitlines()
+        bad_values = [
+            f"{IMAGE_NAME}@sha256:{'a1' * 31}a",
+            f"{IMAGE_NAME}@sha256:{'A1' * 32}",
+            "ghcr.io/example/other:1.0",
+            "",
+        ]
+        for value in bad_values:
+            self.log.unlink(missing_ok=True)
+            if value:
+                lines = [
+                    f"AEGIS_IMAGE={value}" if line.startswith("AEGIS_IMAGE=") else line
+                    for line in original_lines
+                ]
+            else:
+                lines = [line for line in original_lines if not line.startswith("AEGIS_IMAGE=")]
+            env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            result = self.run_script("--dir", str(target))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            shown = value or "(not set)"
+            self.assertIn(f'The AEGIS_IMAGE value "{shown}"', result.stderr)
+            self.assertIn(f"Using {IMAGE_NAME}:latest instead", result.stderr)
+            self.assertIn("--version <tag>", result.stderr)
+            self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], f"{IMAGE_NAME}:latest")
+            self.assertGreaterEqual(self.log_text().count("docker compose pull"), 1)
 
     def test_add_host_keeps_existing_host(self):
         target = self.root / "install-add"
