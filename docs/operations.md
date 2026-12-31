@@ -14,7 +14,7 @@ Aegis itself.
 | Managed hosts | reachable from the Docker host on their SSH port |
 | Disk | configs, rules, keys and certs are small; the image is a distroless static binary |
 
-Building from source additionally needs Go 1.23.x, because `go.mod` pins that
+Building from source additionally needs Go 1.27.x, because `go.mod` pins that
 toolchain.
 
 ## Install
