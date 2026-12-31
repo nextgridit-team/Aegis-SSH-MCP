@@ -725,6 +725,22 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("docker compose pull", calls)
         self.assertNotIn("docker compose up", calls)
 
+    def test_printed_commands_quote_folder_with_quotes_and_dollars(self):
+        prepare_target = self.root / "install-'prepared-$folder"
+        quoted_prepare = "'" + str(prepare_target).replace("'", "'\\''") + "'"
+        prepare = self.run_script("--dir", str(prepare_target), "--port", "18451")
+        self.assertEqual(prepare.returncode, 0, prepare.stdout + prepare.stderr)
+        self.assertIn(f"--dir {quoted_prepare} --host-name", prepare.stdout)
+
+        target = self.root / "install-'quoted-$folder"
+        quoted = "'" + str(target).replace("'", "'\\''") + "'"
+        full = self.run_script(*self.host_args(target, port="18452"))
+        self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        command_lines = [line for line in full.stdout.splitlines() if line.startswith("cd ")]
+        self.assertTrue(command_lines, full.stdout)
+        self.assertTrue(command_lines[0].startswith(f"cd {quoted} && printf"), full.stdout)
+        self.assertIn(f"To update later: cd {quoted} && docker compose pull", full.stdout)
+
     def test_non_terminal_with_host_requires_fingerprint(self):
         target = self.root / "install-no-fp"
         args = [

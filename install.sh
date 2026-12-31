@@ -110,6 +110,11 @@ warn() {
     printf 'Aegis-SSH-MCP install: %s\n' "$1" >&2
 }
 
+shell_quote() {
+    # Print $1 single-quoted for a POSIX shell, escaping embedded single quotes.
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 validate_port_value() {
     case "$2" in
         '' | 0* | *[!0-9]*)
@@ -1283,7 +1288,7 @@ update_rules() {
 print_prepare_finish() {
     printf '\nAegis-SSH-MCP is prepared in %s; nothing was started.\n\n' "$AEGIS_INSTALL_DIR"
     printf 'Next, add your first host and start it:\n'
-    printf '  curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh -s -- --dir "%s" --host-name <name> --host <address> --ssh-user <user> --fingerprint SHA256:<fingerprint>\n' "$AEGIS_REPO" "$AEGIS_INSTALL_DIR"
+    printf '  curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh -s -- --dir %s --host-name <name> --host <address> --ssh-user <user> --fingerprint SHA256:<fingerprint>\n' "$AEGIS_REPO" "$(shell_quote "$AEGIS_INSTALL_DIR")"
     printf 'Read the host fingerprint on the host console with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n'
 }
 
@@ -1332,7 +1337,7 @@ image_pull_failure_kind() {
 }
 
 show_image_download_failure() {
-    continue_command="cd $AEGIS_INSTALL_DIR && docker compose pull && docker compose up -d"
+    continue_command="cd $(shell_quote "$AEGIS_INSTALL_DIR") && docker compose pull && docker compose up -d"
     case "$1" in
         limit)
             printf 'Aegis-SSH-MCP install: Docker Hub refused the download because this computer has reached a download limit, and nothing is lost: wait for the limit to reset, then continue the installation with %s\n' "$continue_command" >&2
@@ -1477,10 +1482,10 @@ print_host_finish() {
     printf '  }\n'
     printf '}\n\n'
     printf '3. Test the first host with this command:\n'
-    printf "cd '%s' && printf '%%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"aegis_ssh_%s\",\"arguments\":{\"command\":\"uptime\"}}}' | docker compose run --rm -T --no-deps -e AEGIS_TRANSPORT=stdio aegis-ssh-mcp\n\n" "$AEGIS_INSTALL_DIR" "$finish_alias"
+    printf "cd %s && printf '%%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"aegis_ssh_%s\",\"arguments\":{\"command\":\"uptime\"}}}' | docker compose run --rm -T --no-deps -e AEGIS_TRANSPORT=stdio aegis-ssh-mcp\n\n" "$(shell_quote "$AEGIS_INSTALL_DIR")" "$finish_alias"
     printf 'Keep %s/keys and %s/configs private: they hold the private key and bearer tokens.\n' "$AEGIS_INSTALL_DIR" "$AEGIS_INSTALL_DIR"
     printf 'To add another host: run this command again with --add-host.\n'
-    printf 'To update later: cd %s && docker compose pull && docker compose up -d\n' "$AEGIS_INSTALL_DIR"
+    printf 'To update later: cd %s && docker compose pull && docker compose up -d\n' "$(shell_quote "$AEGIS_INSTALL_DIR")"
 }
 
 print_existing_commands() {
