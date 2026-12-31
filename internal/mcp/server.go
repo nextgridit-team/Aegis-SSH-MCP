@@ -535,7 +535,7 @@ func formatOutput(r *sshexec.Result) string {
 		sb.WriteString(r.Stderr)
 	}
 	if r.ExitCode != 0 {
-		sb.WriteString(fmt.Sprintf("\n[exit code: %d]", r.ExitCode))
+		fmt.Fprintf(&sb, "\n[exit code: %d]", r.ExitCode)
 	}
 	if r.StdoutTruncated {
 		sb.WriteString("\n[stdout truncated at the configured output limit]")
