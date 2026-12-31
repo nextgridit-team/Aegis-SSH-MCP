@@ -76,10 +76,7 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 	dialer := &net.Dialer{Timeout: timeout}
 	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("command cancelled: %w", ctxErr)
-		}
-		return nil, fmt.Errorf("TCP dial %s: %w", addr, err)
+		return nil, operationError(ctx, "TCP dial "+addr, err)
 	}
 
 	// Close the connection when the caller's context ends so a stalled
@@ -90,15 +87,12 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 	// ── SSH handshake ───────────────────────────────────────────────────────
 	if err := setConnDeadline(rawConn, timeout); err != nil {
 		_ = rawConn.Close()
-		return nil, fmt.Errorf("SSH handshake with %s: %w", addr, err)
+		return nil, operationError(ctx, "SSH handshake with "+addr, err)
 	}
 	sshConn, chans, reqs, err := gossh.NewClientConn(rawConn, addr, sshCfg)
 	if err != nil {
 		_ = rawConn.Close()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("command cancelled: %w", ctxErr)
-		}
-		return nil, fmt.Errorf("SSH handshake with %s: %w", addr, err)
+		return nil, operationError(ctx, "SSH handshake with "+addr, err)
 	}
 	client := gossh.NewClient(sshConn, chans, reqs)
 	defer client.Close()
@@ -108,14 +102,11 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 	// is cleared once the command has started so only the command time limit
 	// and the caller's context apply from then on.
 	if err := setConnDeadline(rawConn, timeout); err != nil {
-		return nil, fmt.Errorf("new SSH session: %w", err)
+		return nil, operationError(ctx, "new SSH session", err)
 	}
 	session, err := client.NewSession()
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("command cancelled: %w", ctxErr)
-		}
-		return nil, fmt.Errorf("new SSH session: %w", err)
+		return nil, operationError(ctx, "new SSH session", err)
 	}
 	defer session.Close()
 
@@ -129,13 +120,10 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 	session.Stderr = stderrBuf
 
 	if err := session.Start(command); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("command cancelled: %w", ctxErr)
-		}
-		return nil, fmt.Errorf("session.Start: %w", err)
+		return nil, operationError(ctx, "session.Start", err)
 	}
 	if err := rawConn.SetDeadline(time.Time{}); err != nil {
-		return nil, fmt.Errorf("clear SSH connection deadline: %w", err)
+		return nil, operationError(ctx, "clear SSH connection deadline", err)
 	}
 
 	waitCh := make(chan error, 1)
@@ -191,6 +179,17 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 		StdoutTruncated: stdoutBuf.truncated,
 		StderrTruncated: stderrBuf.truncated,
 	}, nil
+}
+
+// operationError names the connection or session step that failed.  When the
+// caller's context has ended, it reports caller cancellation instead: the
+// connection is closed by the cancellation handler, so a socket or handshake
+// error seen afterwards is a consequence of the cancellation.
+func operationError(ctx context.Context, operation string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("command cancelled: %w", ctxErr)
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }
 
 // setConnDeadline bounds one connection setup step by the configured timeout.

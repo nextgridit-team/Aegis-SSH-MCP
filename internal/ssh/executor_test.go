@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -676,6 +677,26 @@ func TestExecuteContextHonoursPreCancelledContext(t *testing.T) {
 	accepts, _, execs := server.counters()
 	if accepts != 0 || execs != 0 {
 		t.Fatalf("cancelled request reached the host: accepts=%d execs=%d", accepts, execs)
+	}
+}
+
+func TestOperationErrorNamesStepOrReportsCancellation(t *testing.T) {
+	t.Parallel()
+
+	live := operationError(context.Background(), "new SSH session", errors.New("EOF"))
+	if live.Error() != "new SSH session: EOF" {
+		t.Fatalf("unexpected step error: %v", live)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	closed := operationError(ctx, "clear SSH connection deadline", errors.New("use of closed network connection"))
+	if !strings.Contains(closed.Error(), "command cancelled") {
+		t.Fatalf("expected a cancellation error, got %v", closed)
+	}
+	if !errors.Is(closed, context.Canceled) {
+		t.Fatalf("cancellation error does not wrap the context error: %v", closed)
 	}
 }
 
