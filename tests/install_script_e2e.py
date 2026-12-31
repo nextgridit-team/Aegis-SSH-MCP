@@ -221,7 +221,7 @@ def build_sshd_image(workdir, host_key):
     (context / "host_ed25519").chmod(0o600)
     (context / "Dockerfile").write_text(
         "FROM alpine:3.20\n"
-        "RUN apk add --no-cache openssh && adduser -D -s /bin/sh ops && mkdir -p /run/sshd\n"
+        "RUN apk add --no-cache openssh && adduser -D -s /bin/sh ops && echo 'ops:*' | chpasswd -e && mkdir -p /run/sshd\n"
         "COPY sshd_config /etc/ssh/sshd_config\n"
         "COPY host_ed25519 /etc/ssh/ssh_host_ed25519_key\n"
         "RUN chmod 600 /etc/ssh/ssh_host_ed25519_key\n"
@@ -399,6 +399,8 @@ def main():
             client.close()
         log("complete installation, allowed command and refused command passed")
     finally:
+        if sys.exc_info()[0] is not None:
+            dump_failure_logs(sshd_name if sshd_started else None)
         if sshd_started:
             run(["docker", "rm", "-f", sshd_name])
         if sshd_image:
@@ -408,6 +410,23 @@ def main():
         elif CONTAINER_NAME in docker("ps", "-a", "--format", "{{.Names}}").splitlines():
             run(["docker", "rm", "-f", CONTAINER_NAME])
         shutil.rmtree(temp, ignore_errors=True)
+
+
+def dump_failure_logs(sshd_name):
+    """Print the throwaway containers' logs so a failed run is diagnosable."""
+    containers = []
+    if sshd_name:
+        containers.append(sshd_name)
+    listed = run(["docker", "ps", "-a", "--format", "{{.Names}}"])
+    if CONTAINER_NAME in listed.stdout.splitlines():
+        containers.append(CONTAINER_NAME)
+    for name in containers:
+        logs = run(["docker", "logs", "--tail", "100", name])
+        print(
+            f"[install-e2e] docker logs {name}:\n{logs.stdout}{logs.stderr}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def re_full_hex(value):
