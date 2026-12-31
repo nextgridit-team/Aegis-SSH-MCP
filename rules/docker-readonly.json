@@ -63,6 +63,7 @@
     "socat\\s",
     "mkfifo",
     "mknod",
-    "exec\\s"
+    "exec\\s",
+    "^docker\\s+compose\\b.*\\s(--output(=|\\s|$)|-[A-Za-z]*o)"
   ]
 }
