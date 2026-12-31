@@ -563,7 +563,10 @@ func TestSSETransportEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	allowed, err := client.callTool(ctx, "aegis_ssh_alpha-host", map[string]any{"command": "uptime"})
+	allowed, err := client.callTool(ctx, "aegis_ssh_alpha-host", map[string]any{
+		"command": "uptime",
+		"reason":  "confirm the host answers before the refused case",
+	})
 	if err != nil {
 		t.Fatalf("allowed tools/call: %v", err)
 	}
@@ -571,7 +574,10 @@ func TestSSETransportEndToEnd(t *testing.T) {
 		t.Fatalf("allowed call did not return host output: %+v", allowed)
 	}
 
-	refused, err := client.callTool(ctx, "aegis_ssh_alpha-host", map[string]any{"command": "uptime --bad"})
+	refused, err := client.callTool(ctx, "aegis_ssh_alpha-host", map[string]any{
+		"command": "uptime --bad",
+		"reason":  "check that the profile refuses an unexpected operand",
+	})
 	if err != nil {
 		t.Fatalf("refused tools/call: %v", err)
 	}
@@ -579,7 +585,10 @@ func TestSSETransportEndToEnd(t *testing.T) {
 		t.Fatalf("profile-refused command was not blocked: %+v", refused)
 	}
 
-	unauthorized, err := client.callTool(ctx, "aegis_ssh_beta-host", map[string]any{"command": "uptime"})
+	unauthorized, err := client.callTool(ctx, "aegis_ssh_beta-host", map[string]any{
+		"command": "uptime",
+		"reason":  "check that another host's tool is not reachable",
+	})
 	if err != nil {
 		t.Fatalf("unauthorized tools/call: %v", err)
 	}

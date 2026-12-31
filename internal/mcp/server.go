@@ -294,15 +294,22 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 		correlationID := audit.NewCorrelationID()
 		actor := actorFromContext(ctx)
 
+		a.mu.RLock()
+		cfg, exists := a.configs[alias]
+		a.mu.RUnlock()
+
+		agentReason := sanitizedAgentReason(rawAgentReason(req), cfg)
+
 		// logDecision stamps every request-scoped field that the handler knows
 		// up front.  Callers only supply the decision-specific fields, so no
-		// audit path can forget the correlation ID, actor or host.
+		// audit path can forget the correlation ID, actor, host or agent reason.
 		logDecision := func(entry audit.Entry) {
 			entry.CorrelationID = correlationID
 			entry.Actor = actor
 			entry.ConfiguredHost = alias
 			entry.OperationClass = audit.OperationClass(entry.OperationClass)
 			entry.Reason = audit.Reason(entry.Reason)
+			entry.AgentReason = agentReason
 			entry.DurationMs = time.Since(start).Milliseconds()
 			a.logger.Log(entry)
 		}
@@ -328,9 +335,6 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			), nil
 		}
 
-		a.mu.RLock()
-		cfg, exists := a.configs[alias]
-		a.mu.RUnlock()
 		if !exists {
 			logDecision(audit.Entry{
 				OperationClass: "unclassified",
@@ -340,6 +344,15 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(
 				fmt.Sprintf("host %q has been removed from the Aegis registry", alias),
 			), nil
+		}
+
+		if cfg.RequiresReason() && agentReason == "" {
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         missingReasonMessage,
+			})
+			return mcp.NewToolResultError("AEGIS BLOCKED - " + missingReasonMessage), nil
 		}
 
 		execCfg, _, err := executionConfigForRequest(cfg, req)

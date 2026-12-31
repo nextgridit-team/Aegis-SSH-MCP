@@ -259,6 +259,9 @@ Host configs can also include:
 - `fake_response`: custom response used when `stealth_mode` is enabled
 - `redaction_enabled`: masks matching output before results are returned
 - `redaction_patterns`: regex patterns used for output redaction
+- `require_reason`: optional; true by default, so every call must include a one-sentence `reason` argument that is written to the audit log
+
+The `reason` argument must not hold secrets; the gateway logs it as untrusted text and applies the host's `redaction_patterns` when redaction is enabled. Existing installations whose clients send fixed calls without a reason can set `"require_reason": false` on that host config after upgrading; the argument then becomes optional.
 
 `host_key_fingerprint` is required for fixed-host configs, and `pinned_hosts` is required for dynamic profiles; both are covered above.
 
