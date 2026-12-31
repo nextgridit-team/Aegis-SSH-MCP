@@ -37,9 +37,10 @@ Aegis watches the `configs/` directory and hot-reloads changes.
 
 That means:
 
-- creating a new config file creates a new host surface
-- updating a config file updates that host without restarting Aegis
-- deleting a config file removes that host from the live registry
+- creating a new config file creates a new host surface and MCP tool
+- updating a config file updates that host and its MCP tool description and arguments without restarting Aegis
+- deleting a config file removes that host from the live registry and the MCP tool list
+- connected sessions receive a `tools/list_changed` notification after a host is added, changed or removed
 
 Important behavior:
 
