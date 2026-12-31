@@ -56,8 +56,8 @@
     "^vmstat(\\s|$)",
     "^iostat(\\s|$)",
     "^dmesg(\\s|$)",
-    "^env(\\s|$)",
-    "^printenv(\\s|$)"
+    "^env$",
+    "^printenv$"
   ],
   "blacklist_regex": [
     "^journalctl(\\s+.*)?\\s(-f|--follow|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(\\s|$)",

@@ -494,7 +494,7 @@ Behavior:
 
 Important implementation detail:
 
-- the Dockerfile builder image is aligned to Go 1.23 because `go.mod` requires 1.23
+- the Dockerfile builder image is aligned to Go 1.27 because `go.mod` requires 1.27
 - the build uses `TARGETOS` and `TARGETARCH` so multi-arch GHCR publishing produces correct binaries for `amd64` and `arm64`
 
 ## Security Notes
