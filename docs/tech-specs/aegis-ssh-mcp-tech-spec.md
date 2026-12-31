@@ -106,6 +106,9 @@ Implementation notes:
 
 That last point matters: config changes apply to existing SSE sessions without requiring a process restart.
 
+Message POSTs return `202 Accepted` with an empty body; the JSON-RPC response is
+delivered as an SSE `message` event on the open stream.
+
 ## Repo Layout
 
 ```text

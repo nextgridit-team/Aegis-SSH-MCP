@@ -307,8 +307,7 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			a.logger.Log(entry)
 		}
 
-		rawCommand, _ := req.GetArguments()["command"].(string)
-		rawCommand = strings.TrimSpace(rawCommand)
+		rawCommand := strings.TrimSpace(req.GetString("command", ""))
 		if rawCommand == "" {
 			logDecision(audit.Entry{
 				OperationClass: "unclassified",
@@ -413,8 +412,7 @@ func executionConfigForRequest(cfg *config.HostConfig, req mcp.CallToolRequest) 
 		return &execCfg, execCfg.HostIP, nil
 	}
 
-	rawHost, _ := req.GetArguments()["host"].(string)
-	targetHost := strings.TrimSpace(rawHost)
+	targetHost := strings.TrimSpace(req.GetString("host", ""))
 	if targetHost == "" {
 		return nil, "", fmt.Errorf("'host' parameter must be a non-empty string")
 	}

@@ -351,6 +351,10 @@ remove bind-mounted configs, keys or rules.
   `openWorldHint: false`); host command tools are marked `readOnlyHint: false`,
   `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`.
   Clients that compare raw tool metadata should expect those fields.
+- **SSE message responses**: POSTs to the host-scoped message endpoint return
+  `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
+  SSE `message` event on the open stream. Clients must read responses from the
+  stream rather than the POST body.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
   maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
