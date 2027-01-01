@@ -121,7 +121,7 @@ func TestToolsListMetadataIsPinned(t *testing.T) {
 	result := responseResult(t, response)
 
 	tools := toolsByName(t, result)
-	wantNames := []string{"aegis_ssh_alpha-host", "aegis_status"}
+	wantNames := []string{"aegis_check_alpha-host", "aegis_ssh_alpha-host", "aegis_status"}
 	gotNames := make([]string, 0, len(tools))
 	for name := range tools {
 		gotNames = append(gotNames, name)
@@ -187,6 +187,35 @@ func TestToolsListMetadataIsPinned(t *testing.T) {
 	if !ok || !strings.Contains(description, "must not contain secrets") {
 		t.Fatalf("reason property description does not warn about secrets: %q", description)
 	}
+
+	checkTool := tools["aegis_check_alpha-host"]
+	assertToolAnnotations(t, checkTool, map[string]any{
+		"readOnlyHint":    true,
+		"destructiveHint": false,
+		"idempotentHint":  true,
+		"openWorldHint":   false,
+	})
+	checkSchema, ok := checkTool["inputSchema"].(map[string]any)
+	if !ok {
+		t.Fatalf("check tool has no inputSchema object: %v", checkTool)
+	}
+	if !reflect.DeepEqual(checkSchema["required"], []any{"command", "reason"}) {
+		t.Fatalf("unexpected check inputSchema required list: %v", checkSchema["required"])
+	}
+	checkProperties, ok := checkSchema["properties"].(map[string]any)
+	if !ok || len(checkProperties) != 2 {
+		t.Fatalf("fixed host check tool exposes unexpected properties: %v", checkProperties)
+	}
+	if _, ok := checkProperties["command"]; !ok {
+		t.Fatalf("check tool has no command property: %v", checkProperties)
+	}
+	if _, ok := checkProperties["reason"]; !ok {
+		t.Fatalf("check tool has no reason property: %v", checkProperties)
+	}
+	checkDescription, ok := checkTool["description"].(string)
+	if !ok || !strings.Contains(checkDescription, "no SSH connection is opened") || !strings.Contains(checkDescription, "not a permit") {
+		t.Fatalf("check tool description does not state its boundary: %q", checkDescription)
+	}
 }
 
 func TestDynamicHostToolCarriesHostRiskAnnotations(t *testing.T) {
@@ -212,6 +241,27 @@ func TestDynamicHostToolCarriesHostRiskAnnotations(t *testing.T) {
 	}
 	if !reflect.DeepEqual(schema["required"], []any{"host", "command", "reason"}) {
 		t.Fatalf("unexpected dynamic host required list: %v", schema["required"])
+	}
+
+	checkTool := decodeJSONRPCMessage(t, srv.checkTool(&config.HostConfig{
+		ConfigType:  config.ConfigTypeDynamic,
+		Alias:       "dynamic-host",
+		SSHUser:     "operator",
+		SSHPort:     22,
+		RuleProfile: "test-readonly",
+	}).Tool)
+	assertToolAnnotations(t, checkTool, map[string]any{
+		"readOnlyHint":    true,
+		"destructiveHint": false,
+		"idempotentHint":  true,
+		"openWorldHint":   false,
+	})
+	checkSchema, ok := checkTool["inputSchema"].(map[string]any)
+	if !ok {
+		t.Fatalf("dynamic check tool has no inputSchema object: %v", checkTool)
+	}
+	if !reflect.DeepEqual(checkSchema["required"], []any{"host", "command", "reason"}) {
+		t.Fatalf("unexpected dynamic check required list: %v", checkSchema["required"])
 	}
 }
 

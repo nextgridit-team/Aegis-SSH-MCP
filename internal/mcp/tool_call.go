@@ -13,6 +13,15 @@ import (
 	"aegis-ssh-mcp/internal/limit"
 )
 
+// toolMode selects whether an invocation asks for a real command or only for
+// a check of whether it would be allowed.  Both modes run the same checks.
+type toolMode int
+
+const (
+	runCommand toolMode = iota
+	checkCommand
+)
+
 // toolCall carries the state of one host tool invocation from the request
 // through every check to the single audit record.
 type toolCall struct {
@@ -20,6 +29,7 @@ type toolCall struct {
 	ctx           context.Context
 	req           mcp.CallToolRequest
 	alias         string
+	mode          toolMode
 	start         time.Time
 	correlationID string
 	actor         string
@@ -47,10 +57,21 @@ type callOutcome struct {
 	entry  audit.Entry
 }
 
-// makeToolHandler returns the ToolHandlerFunc for a specific host alias.
+// makeToolHandler returns the ToolHandlerFunc that runs a command for a
+// specific host alias.
 func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
+	return a.makeHandler(alias, runCommand)
+}
+
+// makeCheckHandler returns the ToolHandlerFunc that checks whether a command
+// would be allowed for a specific host alias without running it.
+func (a *AegisServer) makeCheckHandler(alias string) server.ToolHandlerFunc {
+	return a.makeHandler(alias, checkCommand)
+}
+
+func (a *AegisServer) makeHandler(alias string, mode toolMode) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		call := a.newToolCall(ctx, req, alias)
+		call := a.newToolCall(ctx, req, alias, mode)
 		defer call.releaseLimitTicket()
 		outcome := call.run()
 		call.record(outcome.entry)
@@ -59,12 +80,13 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 	}
 }
 
-func (a *AegisServer) newToolCall(ctx context.Context, req mcp.CallToolRequest, alias string) *toolCall {
+func (a *AegisServer) newToolCall(ctx context.Context, req mcp.CallToolRequest, alias string, mode toolMode) *toolCall {
 	call := &toolCall{
 		server:        a,
 		ctx:           ctx,
 		req:           req,
 		alias:         alias,
+		mode:          mode,
 		start:         time.Now(),
 		correlationID: audit.NewCorrelationID(),
 		actor:         actorFromContext(ctx),
@@ -80,8 +102,23 @@ func (a *AegisServer) newToolCall(ctx context.Context, req mcp.CallToolRequest, 
 }
 
 // run applies the checks in their fixed order and stops at the first outcome
-// that ends the call, then executes the command the checks accepted.
+// that ends the call.  A check answers from the checks alone; a real call then
+// executes the command the checks accepted.
 func (call *toolCall) run() callOutcome {
+	if outcome := call.runChecks(); outcome != nil {
+		return *outcome
+	}
+	if call.isCheck() {
+		return call.allowedCheckOutcome()
+	}
+	return call.executeCommand(call.validated)
+}
+
+// runChecks applies the checks in their fixed order and returns the first
+// outcome that ends the call, or nil when every check passed.  The command
+// tool and the check tool share this chain, so both apply the same parser and
+// the same rule profile.
+func (call *toolCall) runChecks() *callOutcome {
 	checks := []func() *callOutcome{
 		call.rejectEmptyCommand,
 		call.rejectUnauthorizedCaller,
@@ -89,15 +126,17 @@ func (call *toolCall) run() callOutcome {
 		call.enforceCommandLimits,
 		call.rejectMissingReason,
 		call.resolveExecutionConfig,
+		call.rejectStealthHostCheck,
 		call.parseCommand,
 		call.validateCommand,
+		call.rejectUnpinnedCheckTarget,
 	}
 	for _, check := range checks {
 		if outcome := check(); outcome != nil {
-			return *outcome
+			return outcome
 		}
 	}
-	return call.executeCommand(call.validated)
+	return nil
 }
 
 // record writes the call's single audit record. It stamps every
@@ -110,6 +149,7 @@ func (call *toolCall) record(entry audit.Entry) {
 	entry.OperationClass = audit.OperationClass(entry.OperationClass)
 	entry.Reason = audit.Reason(entry.Reason)
 	entry.AgentReason = call.agentReason
+	entry.Check = call.isCheck()
 	if call.cfg != nil && call.cfg.LogCommands {
 		entry.Command = loggedCommand(call.commandText, call.cfg)
 		entry.TargetHost = loggedTargetHost(call.targetHost, call.cfg)
