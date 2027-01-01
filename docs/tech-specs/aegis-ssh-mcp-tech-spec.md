@@ -156,9 +156,12 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |-- docker-ops.json
 |   |-- docker-readonly.json
 |   |-- kubernetes-readonly.json
+|   |-- linux-firewall-readonly.json
 |   |-- logs-readonly.json
 |   |-- network-diagnostics.json
+|   |-- opnsense-readonly.json
 |   |-- package-readonly.json
+|   |-- panos-readonly.json
 |   |-- proxmox-ops.json
 |   |-- proxmox-readonly.json
 |   |-- rhel-ops.json

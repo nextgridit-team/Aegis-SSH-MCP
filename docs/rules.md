@@ -34,6 +34,9 @@ The repo ships with these starter profiles:
 - `network-diagnostics` for routing, sockets, DNS, and reachability checks
 - `logs-readonly` for `journalctl` and `/var/log` inspection
 - `package-readonly` for installed-package and repo metadata queries
+- `linux-firewall-readonly` for Linux host firewall inspection with `nft`, `iptables`/`ip6tables`, and `firewalld`
+- `panos-readonly` for PAN-OS operational-mode system, session, rule hit count, interface, and routing inspection
+- `opnsense-readonly` for pf inspection through the OPNsense root shell
 
 In `logs-readonly`, the `find` form accepts a path under `/var/log`, a `-maxdepth` depth, and a small set of read-only tests and actions: `-name`, `-iname`, `-path`, `-ipath`, `-type`, `-mtime`, `-mmin`, `-size`, `-user`, `-group`, `-perm`, `-empty`, `-print` and `-print0`. Other options, further path operands and other actions are refused. A host that used a different `find` form receives a refusal and should restrict the request to the listed tests.
 
@@ -55,6 +58,18 @@ Docker socket access is root-equivalent: a member of the `docker` group can star
 `docker-readonly` accepts Docker and Compose inspection commands and refuses Compose options that write rendered output to a path.
 
 If an operator needs an action this profile now refuses, such as `docker run`, `docker exec` or `docker compose up`, do not widen the bundled profile for every host. Run the action directly on the host as an operator, or add a separate custom rule profile in `rules/` that allows only the exact commands that host needs, keeping in mind that Docker group access is root-equivalent.
+
+## Firewall Profiles
+
+The gateway opens one short SSH session per call, runs one validated command without a PTY and without an interactive shell, and closes the session. A firewall fits when its operational CLI runs a single command over a one-shot SSH exec.
+
+The bundled read-only firewall profiles are:
+
+- `panos-readonly` covers PAN-OS operational mode with pinned `show` shapes only: `show system info`, `show system resources`, `show system uptime`, `show system disk-space`, `show session info`, `show session all`, `show rule-hit-count vsys vsys-name <name> rule-base security rules all`, `show interface all|logical|physical|hardware`, and `show routing route|fib`. Configuration, `set`, `commit`, `debug`, `request` and `clear` shapes are refused, and PAN-OS `| match` piping is not accepted because it is outside the gateway's pipeline filter set.
+- `linux-firewall-readonly` covers read-only Linux host firewall inspection: `nft list ruleset`, `nft list tables`, `nft list table <family> <table>`, `nft list chain <family> <table> <chain>`, `iptables`/`ip6tables` with optional `-t <table>` then `-L` or `-S` with an optional chain name and at most one `-n` and one `-v` in either order, and `firewall-cmd` with one read-only query option (`--state`, `--list-all`, `--list-all-zones`, `--get-active-zones`, `--get-default-zone`, `--get-zones`, `--list-services`, `--list-ports`, `--list-rich-rules`). `--permanent`, `--reload`, `firewall-offline-cmd`, and flush, zero, policy, append or insert shapes are refused.
+- `opnsense-readonly` covers pf inspection through the OPNsense root login shell: `pfctl -si`, `pfctl -sr`, `pfctl -st`, `pfctl -T show`, and `pfctl -t <table> -T show`. The OPNsense root shell (`opnsense-shell`) passes a `-c` command to `csh`, so the one-shot SSH exec model works when root SSH login is enabled. Flush, load, enable, disable, table mutation and state-kill shapes are refused.
+
+Change-making firewall commands (rule edits, reloads, commits, table changes, counter resets) are deliberately excluded from these read-only profiles. Firewalls whose CLI requires an interactive PTY session, such as Cisco IOS/ASA-style CLIs and the pfSense SSH menu, do not fit the one-command, no-PTY execution model and are out of scope.
 
 ## How Aegis Applies Rules
 

@@ -1,0 +1,28 @@
+{
+  "profile_name": "linux-firewall-readonly",
+  "executable_whitelist_regex": [
+    "^nft$",
+    "^ip6?tables$",
+    "^firewall-cmd$"
+  ],
+  "whitelist_regex": [
+    "^nft list (ruleset|tables)$",
+    "^nft list table (ip|ip6|inet|arp|bridge|netdev) [A-Za-z0-9][A-Za-z0-9_-]*$",
+    "^nft list chain (ip|ip6|inet|arp|bridge|netdev) [A-Za-z0-9][A-Za-z0-9_-]* [A-Za-z0-9][A-Za-z0-9_-]*$",
+    "^ip6?tables(\\s+-t\\s+(filter|nat|mangle|raw|security))?\\s+(-L|-S)(\\s+[A-Za-z0-9][A-Za-z0-9_-]*)?(\\s+-n\\s+-v|\\s+-v\\s+-n|\\s+-n|\\s+-v)?$",
+    "^firewall-cmd (--state|--list-all|--list-all-zones|--get-active-zones|--get-default-zone|--get-zones|--list-services|--list-ports|--list-rich-rules)$"
+  ],
+  "blacklist_regex": [
+    "^nft\\s+(flush|add|delete|insert|replace|create|destroy|rename|monitor|import|export)(\\s.*)?$",
+    "^nft(\\s+.*)?\\s(-f|--file)(\\s|=|$).*$",
+    "^ip6?tables(\\s+.*)?\\s-(F|Z|A|I|D|P|N|X|E|R)(\\s|$).*$",
+    "^firewall-cmd(\\s+.*)?\\s(--permanent|--reload|--complete-reload|--runtime-to-permanent|--panic-on|--panic-off|--direct|--state=.*|--list-all=.*|--add-.*|--remove-.*|--set-.*|--change-.*|--new-.*|--delete-.*)(\\s|=|$).*$",
+    "^(.*[\\s=/])?\\.\\.([\\s/].*)?$",
+    "^.*;.*$",
+    "^.*&&.*$",
+    "^.*\\|\\|.*$",
+    "^.*>.*$",
+    "^.*`.*$",
+    "^.*\\$\\(.*$"
+  ]
+}

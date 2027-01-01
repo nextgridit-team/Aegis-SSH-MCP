@@ -56,9 +56,12 @@ debian-readonly
 docker-ops
 docker-readonly
 kubernetes-readonly
+linux-firewall-readonly
 logs-readonly
 network-diagnostics
+opnsense-readonly
 package-readonly
+panos-readonly
 proxmox-ops
 proxmox-readonly
 readonly-safe
