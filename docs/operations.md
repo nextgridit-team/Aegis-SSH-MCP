@@ -43,8 +43,9 @@ each digest deliberately.
    docker build --tag aegis-ssh-mcp:local .
    ```
 
-After a release, verify the published digest with
-`scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>`.
+After a release, verify the published digest and its signature with
+`scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>`
+(see [Verifying a published image](#verifying-a-published-image)).
 
 ## One-line install
 
@@ -424,6 +425,33 @@ The start banner prints the same value on stderr when the container starts.
 `scripts/verify-image.sh` also performs this check for a digest-pinned
 reference.
 
+## Verifying a published image
+
+Each published image is signed keylessly with Sigstore by the `Container images`
+workflow, by digest, for both `linux/amd64` and `linux/arm64`, with no stored
+signing key. An SPDX JSON contents list (SBOM) and a SLSA provenance
+attestation are attached to the same digest.
+
+With `cosign` installed (v3.1.3 or newer), one command checks the signature,
+both attestations, the digest and the MCP `initialize` reply:
+
+```bash
+scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>
+```
+
+The command checks the exact workflow identity
+`https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/heads/main`
+for `latest`, `sha-<commit>` and digest references, and
+`...@refs/tags/<tag>` for a tag reference. Pass the ref as a second argument
+(for example `refs/tags/v1.2.3`) when verifying a digest published by a tag.
+Without `cosign` the script stops and says the signature was not verified; it
+never reports a pass it did not check.
+
+The installer runs the same signature check after pulling the image when
+`cosign` is in `PATH` and stops before starting the gateway if the check fails.
+When `cosign` is not installed it says plainly that the signature was not
+checked, and the installation continues.
+
 ## Published tags and recorded digests
 
 `main` publishes `sha-<full-commit>` and `latest`; version tags (`v*` and
@@ -439,3 +467,6 @@ Verify any entry with:
 ```bash
 scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>
 ```
+
+Entries published before image signing was added do not carry a signature;
+the script reports the missing signature instead of passing.

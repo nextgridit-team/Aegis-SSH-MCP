@@ -262,3 +262,13 @@ ls -l configs keys certs
 ```
 
 The runtime image is distroless and carries no shell or `ls`, so there is nothing to exec inside the container. A read-only bind mount preserves the host's file modes, so the host listing is exactly what the container sees. Read-only mounts do not change file modes; they only stop writes from inside the container. Fix modes on the host, then reload.
+
+### Published image signature
+
+Every published image is signed keylessly with Sigstore by the `Container images` workflow (identity `https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/heads/main` for `latest`, commit and digest images, or `@refs/tags/<tag>` for a release tag), by digest, for both `linux/amd64` and `linux/arm64`, with no stored signing key. An SPDX JSON SBOM and a SLSA provenance attestation are attached to the same digest. With `cosign` v3.1.3 or newer installed, verify an image with:
+
+```bash
+scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>
+```
+
+The installer runs the signature check after pulling when `cosign` is installed and stops if it fails; when `cosign` is missing it states plainly that the signature was not checked. Pull requests sign and publish nothing. See [operations.md](operations.md#verifying-a-published-image) for the workflow identity and the tag ref option.
