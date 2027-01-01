@@ -41,44 +41,5 @@
     ">/dev/nvme",
     "curl\\s.*\\|.*sh",
     "wget\\s.*\\|.*sh"
-  ],
-  "lint_exceptions": [
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^docker-compose(\\s+(-f|--file|-p|--project-name|--project-directory)(\\s+|=)\\S+)*\\s+(ps|logs|config|version)(\\s+.*)?$",
-        "^docker\\s+compose(\\s+(-f|--file|-p|--project-name|--project-directory)(\\s+|=)\\S+)*\\s+(ps|logs|config|version|ls)(\\s+.*)?$"
-      ],
-      "reason": "This is an operations profile: the listed Compose subcommands are read-only actions and the tail carries the compose file, project and service operands; creation, output-to-file and host-selection options are refused by whitelist_regex and blacklist_regex."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^docker\\s+(ps|images|inspect|logs|info|version|stats|top|port|diff|history)(\\s+.*)?$",
-        "^docker\\s+image\\s+(ls|inspect|history|pull|rm|tag)(\\s+.*)?$",
-        "^docker\\s+network\\s+(ls|inspect)(\\s+.*)?$",
-        "^docker\\s+system\\s+(df|info)(\\s+.*)?$",
-        "^docker\\s+volume\\s+(ls|inspect)(\\s+.*)?$"
-      ],
-      "reason": "This is an operations profile: the listed inspection subcommands are allowed and the tail carries container, image or system operands and display options; host selection, privileged and output-to-file options are refused by blacklist_regex."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^docker\\s+(start|stop|restart|kill|pause|unpause|rm|rmi|pull|tag)(\\s+.*)?$",
-        "^docker\\s+container\\s+(ls|inspect|logs|stats|top|port|diff|start|stop|restart|kill|pause|unpause|rm)(\\s+.*)?$"
-      ],
-      "reason": "This is an operations profile: the listed lifecycle subcommands act on existing containers or images and the tail carries their names and options; container creation, exec, host selection and privileged, mount or device options are refused by whitelist_regex and blacklist_regex."
-    },
-    {
-      "rule": "program-launcher",
-      "pattern": "^docker$",
-      "reason": "docker is allowed only for the subcommands whitelist_regex names and is root-equivalent as documented in the rule guide; container creation, exec, host selection and privileged, mount or device options are refused."
-    },
-    {
-      "rule": "program-launcher",
-      "pattern": "^systemctl$",
-      "reason": "This is an operations profile: whitelist_regex names the service verbs and unit operands it allows, including start, stop and restart as its purpose, and blacklist_regex refuses host selection and system power actions."
-    }
   ]
 }

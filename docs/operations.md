@@ -232,7 +232,8 @@ mismatch. Each failed line says in plain words what is wrong and what to do.
 It also reports each rule profile in use with its loose-rule findings: the
 rule, the reason and a tighter example. The checks and the optional
 `lint_exceptions` entry are described in [docs/rules.md](rules.md#loose-rule-checks);
-the bundled profiles carry a recorded reason wherever one is accepted. At
+the bundled profiles carry a recorded reason wherever one is accepted, in a
+`.lint-exceptions` sidecar beside the profile. At
 startup the gateway logs one short line with the number of loose-rule warnings
 and the command name; findings never stop it from starting.
 

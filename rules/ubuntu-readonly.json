@@ -60,51 +60,5 @@
     "rm\\s",
     "user(add|del|mod)\\s",
     "group(add|del|mod)\\s"
-  ],
-  "lint_exceptions": [
-    {
-      "rule": "unrestricted-arguments",
-      "pattern": "^apt-cache\\s+(policy|show|search|madison)(\\s+.*)?$",
-      "reason": "These package queries only read package metadata and print it; an option changes the fields or repository shown and none of them installs, removes or changes packages."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^df(\\s+.*)?$",
-        "^free(\\s+.*)?$",
-        "^id(\\s+.*)?$",
-        "^uptime(\\s+.*)?$"
-      ],
-      "reason": "These commands only read and print host inventory or statistics; an option changes only which fields, objects or format are shown, and none of them writes files or starts another program."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^snap\\s+(info|connections|logs|tasks)\\s+\\S+(\\s+.*)?$",
-        "^snap\\s+(list|services|changes|version)(\\s+.*)?$"
-      ],
-      "reason": "These snap queries only read snap metadata and print it; an option changes the fields or revision shown and none of them installs, removes or changes snaps."
-    },
-    {
-      "rule": "program-launcher",
-      "patterns": [
-        "^service$",
-        "^systemctl$"
-      ],
-      "reason": "whitelist_regex allows only status, show, is-active, is-enabled and list queries for this unit; start, stop and other service-changing verbs are not allowed."
-    },
-    {
-      "rule": "file-writer",
-      "patterns": [
-        "^apt$",
-        "^dpkg$"
-      ],
-      "reason": "whitelist_regex allows only read-only query subcommands; install, remove, update and other write verbs are refused by whitelist_regex and blacklist_regex (arguments_blacklist_regex in package-readonly)."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "pattern": "^dpkg\\s+(-l|--list)(\\s+\\S+)*$",
-      "reason": "dpkg -l only reads and prints the installed-package list; the optional trailing operands are package-name patterns that filter which packages are listed, and this form does not write files or start other programs."
-    }
   ]
 }

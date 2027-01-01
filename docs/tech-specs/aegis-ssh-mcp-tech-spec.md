@@ -648,6 +648,7 @@ Responsibilities:
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 - load a whole rules directory for inspection without stopping at the first invalid file, so one broken profile is reported beside the valid ones
 - require every `lint_exceptions` entry to name a known loose-rule id, a reason and a pattern present in the profile
+- load an optional `<profile>.lint-exceptions` sidecar beside a rule profile and validate its entries against the profile; the suffix is not `.json`, so an earlier release ignores it and loads the bundled profile files unchanged
 - compute loose-rule findings (unrestricted arguments, unanchored patterns, catch-all allow, open paths, program launchers, file writers, open sudo) for a loaded profile
 
 Validation order:

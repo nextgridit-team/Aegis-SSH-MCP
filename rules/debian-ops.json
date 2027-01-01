@@ -65,52 +65,5 @@
     "rm\\s+-rf\\s+/",
     "curl\\s.*\\|.*sh",
     "wget\\s.*\\|.*sh"
-  ],
-  "lint_exceptions": [
-    {
-      "rule": "unrestricted-arguments",
-      "pattern": "^apt-cache\\s+(policy|show|search|madison)(\\s+.*)?$",
-      "reason": "These package queries only read package metadata and print it; an option changes the fields or repository shown and none of them installs, removes or changes packages."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^apt-get\\s+(update|upgrade|install|remove|purge|autoremove)(\\s+.*)?$",
-        "^apt\\s+(list\\s+--installed|list\\s+--upgradable|show\\s+\\S+|update|upgrade|install|remove|purge|autoremove)(\\s+.*)?$"
-      ],
-      "reason": "This is an operations profile: the listed subcommands are its purpose (update, install, upgrade or remove) and the open tail carries the caller-chosen package or snap names and their options."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^df(\\s+.*)?$",
-        "^free(\\s+.*)?$",
-        "^id(\\s+.*)?$",
-        "^uptime(\\s+.*)?$"
-      ],
-      "reason": "These commands only read and print host inventory or statistics; an option changes only which fields, objects or format are shown, and none of them writes files or starts another program."
-    },
-    {
-      "rule": "program-launcher",
-      "patterns": [
-        "^service$",
-        "^systemctl$"
-      ],
-      "reason": "This is an operations profile: whitelist_regex names the service verbs and unit operands it allows, including start, stop and restart as its purpose, and blacklist_regex refuses host selection and system power actions."
-    },
-    {
-      "rule": "file-writer",
-      "patterns": [
-        "^apt$",
-        "^apt-get$",
-        "^dpkg$"
-      ],
-      "reason": "This is an operations profile: whitelist_regex names the package actions it exists to run, and blacklist_regex refuses full-upgrade, dist-upgrade and the dangerous package options."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "pattern": "^dpkg\\s+(-l|--list)(\\s+\\S+)*$",
-      "reason": "dpkg -l only reads and prints the installed-package list; the optional trailing operands are package-name patterns that filter which packages are listed, and this form does not write files or start other programs."
-    }
   ]
 }

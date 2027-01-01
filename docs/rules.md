@@ -279,8 +279,14 @@ without the field load unchanged.
 ]
 ```
 
-The bundled profiles carry an entry with the reason for every finding they
-accept, so none of them reports a warning.
+The bundled profiles record the reason for every finding they accept in a
+sidecar file beside the profile, named `<profile>.lint-exceptions` (for example
+`debian-ops.lint-exceptions` beside `debian-ops.json`). The sidecar holds the
+same `profile_name` and `lint_exceptions` entries and is read when present, so
+none of the bundled profiles reports a warning. The suffix is not `.json`, so
+the sidecar is not a rule file: an earlier release that does not know this
+field or the sidecar still loads the bundled profile JSON unchanged, and the
+new release still accepts `lint_exceptions` inside a profile you write.
 
 ## Validation Order
 
@@ -344,8 +350,9 @@ The checks are:
    `^sudo\s+/usr/bin/systemctl\s+restart\s+nginx\.service$`.
 
 Use `lint_exceptions` (see [Supported Fields](#lint_exceptions)) to accept a
-finding with a recorded reason in a custom profile. The bundled profiles carry
-their reasons there.
+finding with a recorded reason in a custom profile. The bundled profiles
+record their reasons in the `<profile>.lint-exceptions` sidecar beside each
+rule file.
 
 ## Pattern Anchoring and Path Arguments
 

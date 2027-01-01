@@ -170,6 +170,9 @@ func loadProfile(path string) (*Profile, error) {
 			path,
 		)
 	}
+	if err := loadLintSidecar(path, &p); err != nil {
+		return nil, fmt.Errorf("rules file %s: %w", path, err)
+	}
 	if err := validateLintExceptions(&p); err != nil {
 		return nil, fmt.Errorf("rules file %s: %w", path, err)
 	}

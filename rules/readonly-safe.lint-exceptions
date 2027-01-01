@@ -1,0 +1,37 @@
+{
+  "profile_name": "readonly-safe",
+  "lint_exceptions": [
+    {
+      "rule": "unrestricted-arguments",
+      "patterns": [
+        "^df(\\s+.*)?$",
+        "^free(\\s+.*)?$",
+        "^id(\\s+.*)?$",
+        "^iostat(\\s+.*)?$",
+        "^lsblk(\\s+.*)?$",
+        "^lscpu(\\s+.*)?$",
+        "^lsmem(\\s+.*)?$",
+        "^lspci(\\s+.*)?$",
+        "^ps\\s+(aux|ax|ef)(\\s+.*)?$",
+        "^uptime(\\s+.*)?$",
+        "^vmstat(\\s+.*)?$"
+      ],
+      "reason": "These commands only read and print host inventory or statistics; an option changes only which fields, objects or format are shown, and none of them writes files or starts another program."
+    },
+    {
+      "rule": "unrestricted-arguments",
+      "pattern": "^netstat\\s+-\\S+(\\s+.*)?$",
+      "reason": "netstat only reads and prints socket and routing tables; options change which tables or address families are shown and netstat cannot write files or start other programs."
+    },
+    {
+      "rule": "program-launcher",
+      "pattern": "^env$",
+      "reason": "whitelist_regex allows env only on its own with no arguments, so it cannot name or start another program."
+    },
+    {
+      "rule": "program-launcher",
+      "pattern": "^systemctl$",
+      "reason": "whitelist_regex allows only status, show, is-active, is-enabled and list queries for this unit; start, stop and other service-changing verbs are not allowed."
+    }
+  ]
+}

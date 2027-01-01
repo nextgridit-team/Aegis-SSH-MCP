@@ -67,36 +67,5 @@
     "mknod",
     "exec\\s",
     "^docker\\s+compose\\b.*\\s(--output(=|\\s|$)|-[A-Za-z]*o)"
-  ],
-  "lint_exceptions": [
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^df(\\s+.*)?$",
-        "^free(\\s+.*)?$",
-        "^uptime(\\s+.*)?$"
-      ],
-      "reason": "These commands only read and print host inventory or statistics; an option changes only which fields, objects or format are shown, and none of them writes files or starts another program."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "pattern": "^docker\\s+(ps|images|stats|logs|inspect|info|version|network\\s+ls|volume\\s+ls)(\\s+.*)?$",
-      "reason": "docker is allowed only for the inspection subcommands whitelist_regex names here; the tail carries container, image, network or volume operands and display options, and creation, exec, host selection and privileged, mount or output-to-file options are refused by whitelist_regex and blacklist_regex."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "pattern": "^docker\\s+compose\\s+(ps|logs|config)(\\s+.*)?$",
-      "reason": "whitelist_regex allows only the read-only Compose subcommands ps, logs and config; the tail carries the compose file, project and service operands, and creation, output-to-file and host-selection options are refused by whitelist_regex and blacklist_regex."
-    },
-    {
-      "rule": "program-launcher",
-      "pattern": "^docker$",
-      "reason": "docker is allowed only for the inspection subcommands whitelist_regex names; container creation, exec, host selection and privileged, mount or device options are refused by whitelist_regex and blacklist_regex."
-    },
-    {
-      "rule": "program-launcher",
-      "pattern": "^systemctl$",
-      "reason": "whitelist_regex allows only status, show, is-active, is-enabled and list queries for this unit; start, stop and other service-changing verbs are not allowed."
-    }
   ]
 }

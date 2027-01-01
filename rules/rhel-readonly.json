@@ -59,44 +59,5 @@
     "rm\\s",
     "user(add|del|mod)\\s",
     "group(add|del|mod)\\s"
-  ],
-  "lint_exceptions": [
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^df(\\s+.*)?$",
-        "^free(\\s+.*)?$",
-        "^id(\\s+.*)?$",
-        "^sestatus(\\s+.*)?$",
-        "^uptime(\\s+.*)?$"
-      ],
-      "reason": "These commands only read and print host inventory or statistics; an option changes only which fields, objects or format are shown, and none of them writes files or starts another program."
-    },
-    {
-      "rule": "unrestricted-arguments",
-      "patterns": [
-        "^dnf\\s+(repolist|check-update|info|list\\s+installed)(\\s+.*)?$",
-        "^rpm\\s+-qa(\\s+.*)?$",
-        "^yum\\s+(repolist|check-update|info|list\\s+installed)(\\s+.*)?$"
-      ],
-      "reason": "These package queries only read package metadata and print it; an option changes the fields or repository shown and none of them installs, removes or changes packages."
-    },
-    {
-      "rule": "program-launcher",
-      "patterns": [
-        "^service$",
-        "^systemctl$"
-      ],
-      "reason": "whitelist_regex allows only status, show, is-active, is-enabled and list queries for this unit; start, stop and other service-changing verbs are not allowed."
-    },
-    {
-      "rule": "file-writer",
-      "patterns": [
-        "^dnf$",
-        "^rpm$",
-        "^yum$"
-      ],
-      "reason": "whitelist_regex allows only read-only query subcommands; install, remove, update and other write verbs are refused by whitelist_regex and blacklist_regex (arguments_blacklist_regex in package-readonly)."
-    }
   ]
 }
