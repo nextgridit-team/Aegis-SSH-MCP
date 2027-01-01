@@ -43,7 +43,7 @@
     "^whoami$",
     "^ps\\s+(aux|ax|ef)(\\s+.*)?$",
     "^netstat\\s+-\\S+(\\s+.*)?$",
-    "^ss\\s+-\\S+(\\s+.*)?$",
+    "^ss (?:-[HQOnralBoempTisZzb460tuwxSM]+|-f (?:unix|inet|inet6|link|netlink|vsock|tipc|xdp)|-A (?:!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp)(?:,!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp))*|'!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp)(?:,!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp))*'))(?: (?:-[HQOnralBoempTisZzb460tuwxSM]+|-f (?:unix|inet|inet6|link|netlink|vsock|tipc|xdp)|-A (?:!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp)(?:,!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp))*|'!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp)(?:,!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp))*')))*$",
     "^ip\\s+(addr(\\s+(show|list)(\\s+.*)?)?|route(\\s+(show|list|get)(\\s+.*)?)?|link(\\s+(show|list)(\\s+.*)?)?|neigh(\\s+(show|list)(\\s+.*)?)?)$",
     "^lscpu(\\s+.*)?$",
     "^lsmem(\\s+.*)?$",
@@ -62,6 +62,7 @@
   "blacklist_regex": [
     "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
     "^(?:systemctl|hostnamectl|timedatectl)(\\s+.*)?\\s(-H|-M|--host|--machine)",
+    "^ss(?: .*)? (?:-[A-Za-z0-9]*[KDF][^ ]*|--(?:k(?:i(?:l(?:l)?)?)?|d(?:i(?:a(?:g)?)?)?|fi(?:l(?:t(?:e(?:r)?)?)?)?))(?: |=|$)",
     "rm\\s",
     "rmdir\\s",
     "mkfs",
