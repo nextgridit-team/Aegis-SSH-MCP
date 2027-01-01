@@ -196,6 +196,7 @@ delivered as an SSE `message` event on the open stream.
 |-- docker-compose.yml
 |-- docs
 |   |-- FAQ.md
+|   |-- audit-forwarding.md
 |   |-- config.md
 |   |-- operations.md
 |   |-- readme-authoring.md
@@ -211,9 +212,12 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- agent_reason_test.go
 |   |   |-- command.go
 |   |   |-- command_test.go
+|   |   |-- forward.go
+|   |   |-- forward_test.go
 |   |   |-- invisible.go
 |   |   |-- logger.go
-|   |   `-- logger_test.go
+|   |   |-- logger_test.go
+|   |   `-- syslog.go
 |   |-- command
 |   |   |-- command.go
 |   |   |-- command_test.go
@@ -231,6 +235,7 @@ delivered as an SSE `message` event on the open stream.
 |   |-- mcp
 |   |   |-- access.go
 |   |   |-- access_test.go
+|   |   |-- audit_forward_test.go
 |   |   |-- audit_refusals.go
 |   |   |-- audit_refusals_test.go
 |   |   |-- audit_reason_test.go
@@ -378,6 +383,21 @@ If no `api_keys` are configured across the host configs, SSE startup fails inten
 Missing or invalid bearer tokens return `401 Unauthorized` with a `WWW-Authenticate: Bearer ...` challenge.
 When TLS is disabled, the server logs a warning at startup.
 
+### Audit log copy environment variables
+
+The optional copy of every audit record to a syslog receiver (RFC 5424 over TLS) is off by default:
+
+- `AEGIS_AUDIT_SYSLOG_ADDR`
+  - optional; `host:port` of the receiver; empty disables forwarding
+- `AEGIS_AUDIT_SYSLOG_PLAIN`
+  - optional
+  - default: `false`
+  - when `true`, sends cleartext TCP instead of TLS; accepted only when the address names a loopback receiver (`127.0.0.1`, `::1` or `localhost`)
+- `AEGIS_AUDIT_SYSLOG_CA_FILE`
+  - optional PEM file with the CA certificates used to verify the receiver; the system roots are used when empty
+
+The receiver certificate and host name are always verified; there is no setting to turn the check off and no receiver password or token. Startup fails when an enabled setting is invalid, and error text names the setting without repeating its value. The local audit line is written first and the same JSON bytes are sent as the RFC 5424 message body in RFC 6587 octet-count framing. Records wait in a bounded queue of 256; a dropped record adds a local-only `audit_forward_drop` record and is counted, and the count is sent to the receiver as an `audit_forward_loss` record when it is reachable again. The strict-mode decision (not built) and an rsyslog example are in [docs/audit-forwarding.md](../audit-forwarding.md).
+
 The SSE handler applies the MCP SDK's DNS-rebinding protection with no
 allowed-hosts list configured. A request arriving over a loopback connection
 must carry a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`, with
@@ -507,6 +527,11 @@ Responsibilities:
   `send_request_id`, record `request_id_delivery` as `accepted` or `refused`
   for what the server answered to the `AEGIS_REQ` env request; omit the field
   when the request ID was not sent
+- optionally forward a byte-identical copy of every record to a syslog receiver
+  over TLS (RFC 5424 in RFC 6587 octet-count framing) from a bounded queue,
+  with verified receiver certificates, loopback-only plaintext, local-only
+  forwarding status and drop records, and a lost-count record sent once the
+  receiver is reachable again
 
 ### `internal/mcp`
 
@@ -737,6 +762,7 @@ Current compose env defaults:
 - `AEGIS_SSE_BASE_PATH=/mcp`
 - `AEGIS_SSE_DISABLE_TLS=true`
 - `AEGIS_SSE_TLS_CERT_FILE` and `AEGIS_SSE_TLS_KEY_FILE` are commented out in the checked-in compose file
+- `AEGIS_AUDIT_SYSLOG_ADDR` and `AEGIS_AUDIT_SYSLOG_CA_FILE` default to empty and `AEGIS_AUDIT_SYSLOG_PLAIN` defaults to `false` in the checked-in compose file
 - the `/certs` mount is commented out in the checked-in compose file
 
 Operator note:
@@ -789,6 +815,7 @@ Important implementation detail:
 - Go fuzz targets cover `command.Parse`, the check of a parsed command against the bundled profiles, and the pipeline filters; pull requests run each for a fixed short time, and the nightly `Fuzz` workflow or a manual dispatch runs them longer
 - the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
 - `send_request_id` is off by default and sends only the call's random correlation ID as `AEGIS_REQ` through the SSH protocol's env request; the command text, the caller, the token and the agent reason never enter the environment, a value that is not a plain token is not offered, and a server refusal leaves the command running with `request_id_delivery: refused` in the audit record so a record never claims an acceptance the server did not give
+- the optional syslog copy always verifies the receiver certificate, refuses plaintext to any non-loopback receiver, keeps the local record complete and written first, never blocks a command on a slow or missing receiver (bounded queue of 256) and does not offer a strict mode that refuses commands while the copy cannot be sent
 - refused calls are recorded individually up to a budget of 10 records per caller actor and configured host alias in each one-minute window; further refusals for that pair are counted into summary records carrying `repeated` and no `correlation_id`, written when the held-back count reaches 1, 2, 4, 8 and so on, at a window end and when the server stops
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
