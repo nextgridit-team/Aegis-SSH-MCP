@@ -15,7 +15,7 @@ func TestFileStoresRandomIDAndReturnsExistingForSameCommand(t *testing.T) {
 	t.Parallel()
 
 	store := NewStore()
-	first, created, err := store.File("alpha-host", "uptime", "^uptime$")
+	first, created, err := store.File("alpha-host", "", "uptime", "^uptime$")
 	if err != nil {
 		t.Fatalf("file first request: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestFileStoresRandomIDAndReturnsExistingForSameCommand(t *testing.T) {
 		t.Fatalf("unexpected stored request: %+v", first)
 	}
 
-	second, created, err := store.File("alpha-host", "uptime", "^uptime$")
+	second, created, err := store.File("alpha-host", "", "uptime", "^uptime$")
 	if err != nil {
 		t.Fatalf("file duplicate request: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestFileStoresRandomIDAndReturnsExistingForSameCommand(t *testing.T) {
 		t.Fatalf("pending list length = %d, want 1", got)
 	}
 
-	other, created, err := store.File("beta-host", "uptime", "^uptime$")
+	other, created, err := store.File("beta-host", "", "uptime", "^uptime$")
 	if err != nil || !created {
 		t.Fatalf("request for another host: created=%v err=%v", created, err)
 	}
@@ -59,7 +59,7 @@ func TestPendingListIsBoundedPerHost(t *testing.T) {
 	seen := make(map[string]bool)
 	for i := 0; i < MaxPendingPerHost; i++ {
 		command := "tool arg" + string(rune('a'+i%26)) + "-" + itoa(i)
-		request, created, err := store.File("alpha-host", command, "^"+command+"$")
+		request, created, err := store.File("alpha-host", "", command, "^"+command+"$")
 		if err != nil {
 			t.Fatalf("file request %d: %v", i, err)
 		}
@@ -72,7 +72,7 @@ func TestPendingListIsBoundedPerHost(t *testing.T) {
 		seen[request.ID] = true
 	}
 
-	_, _, err := store.File("alpha-host", "one-too-many", "^one-too-many$")
+	_, _, err := store.File("alpha-host", "", "one-too-many", "^one-too-many$")
 	if !errors.Is(err, ErrPendingListFull) {
 		t.Fatalf("over-bound error = %v, want ErrPendingListFull", err)
 	}
@@ -81,7 +81,7 @@ func TestPendingListIsBoundedPerHost(t *testing.T) {
 	}
 
 	// Another host has its own list.
-	if _, created, err := store.File("beta-host", "one-too-many", "^one-too-many$"); err != nil || !created {
+	if _, created, err := store.File("beta-host", "", "one-too-many", "^one-too-many$"); err != nil || !created {
 		t.Fatalf("other host request: created=%v err=%v", created, err)
 	}
 }
@@ -90,10 +90,10 @@ func TestDropHostClearsOnlyThatHost(t *testing.T) {
 	t.Parallel()
 
 	store := NewStore()
-	if _, _, err := store.File("alpha-host", "uptime", "^uptime$"); err != nil {
+	if _, _, err := store.File("alpha-host", "", "uptime", "^uptime$"); err != nil {
 		t.Fatalf("file alpha request: %v", err)
 	}
-	if _, _, err := store.File("beta-host", "uptime", "^uptime$"); err != nil {
+	if _, _, err := store.File("beta-host", "", "uptime", "^uptime$"); err != nil {
 		t.Fatalf("file beta request: %v", err)
 	}
 
@@ -106,6 +106,38 @@ func TestDropHostClearsOnlyThatHost(t *testing.T) {
 	}
 }
 
+func TestFileRecordsTargetHostAndDeduplicatesPerTarget(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore()
+	first, created, err := store.File("alpha-dynamic", "192.0.2.10", "uptime", "^uptime$")
+	if err != nil || !created {
+		t.Fatalf("first target request: created=%v err=%v", created, err)
+	}
+	if first.TargetHost != "192.0.2.10" {
+		t.Fatalf("stored target host = %q, want the caller-named target", first.TargetHost)
+	}
+
+	otherTarget, created, err := store.File("alpha-dynamic", "192.0.2.11", "uptime", "^uptime$")
+	if err != nil || !created {
+		t.Fatalf("same command for another target: created=%v err=%v", created, err)
+	}
+	if otherTarget.ID == first.ID {
+		t.Fatalf("same command for another target reused request ID %q", first.ID)
+	}
+
+	duplicate, created, err := store.File("alpha-dynamic", "192.0.2.10", "uptime", "^uptime$")
+	if err != nil || created {
+		t.Fatalf("duplicate target request: created=%v err=%v", created, err)
+	}
+	if duplicate.ID != first.ID {
+		t.Fatalf("same target and command got a new ID: %q then %q", first.ID, duplicate.ID)
+	}
+	if got := len(store.Pending("alpha-dynamic")); got != 2 {
+		t.Fatalf("pending list length = %d, want 2", got)
+	}
+}
+
 func TestFileValidatesArgumentsAndBounds(t *testing.T) {
 	t.Parallel()
 
@@ -115,23 +147,25 @@ func TestFileValidatesArgumentsAndBounds(t *testing.T) {
 	}
 	store := NewStore()
 
-	if _, _, err := store.File("", "uptime", "^uptime$"); err == nil {
+	if _, _, err := store.File("", "", "uptime", "^uptime$"); err == nil {
 		t.Fatal("empty host was accepted")
 	}
-	if _, _, err := store.File("alpha-host", "", "^uptime$"); err == nil {
+	if _, _, err := store.File("alpha-host", "", "", "^uptime$"); err == nil {
 		t.Fatal("empty command was accepted")
 	}
-	if _, _, err := store.File("alpha-host", "uptime", ""); err == nil {
+	if _, _, err := store.File("alpha-host", "", "uptime", ""); err == nil {
 		t.Fatal("empty rule was accepted")
 	}
-
 	atLimit := string(bytes.Repeat([]byte("x"), 4096))
 	tooLong := string(bytes.Repeat([]byte("x"), 4097))
-	if _, created, err := store.File("alpha-host", atLimit, "^x$"); err != nil || !created {
+	if _, created, err := store.File("alpha-host", "", atLimit, "^x$"); err != nil || !created {
 		t.Fatalf("command at the limit: created=%v err=%v", created, err)
 	}
-	if _, _, err := store.File("alpha-host", tooLong, "^x$"); !errors.Is(err, ErrTextTooLong) {
+	if _, _, err := store.File("alpha-host", "", tooLong, "^x$"); !errors.Is(err, ErrTextTooLong) {
 		t.Fatalf("over-limit command error = %v, want ErrTextTooLong", err)
+	}
+	if _, _, err := store.File("alpha-host", tooLong, "other", "^other$"); !errors.Is(err, ErrTextTooLong) {
+		t.Fatalf("over-limit target host error = %v, want ErrTextTooLong", err)
 	}
 	if got := len(store.Pending("alpha-host")); got != 1 {
 		t.Fatalf("pending list length = %d, want 1", got)
@@ -143,7 +177,7 @@ func TestFileFailsClosedWhenRandomSourceFailsOrCollides(t *testing.T) {
 
 	failing := NewStore()
 	failing.randRead = func([]byte) (int, error) { return 0, errors.New("synthetic entropy failure") }
-	if _, _, err := failing.File("alpha-host", "uptime", "^uptime$"); err == nil {
+	if _, _, err := failing.File("alpha-host", "", "uptime", "^uptime$"); err == nil {
 		t.Fatal("request was stored even though the random source failed")
 	}
 	if got := len(failing.Pending("alpha-host")); got != 0 {
@@ -157,14 +191,14 @@ func TestFileFailsClosedWhenRandomSourceFailsOrCollides(t *testing.T) {
 		}
 		return len(p), nil
 	}
-	first, created, err := fixed.File("alpha-host", "uptime", "^uptime$")
+	first, created, err := fixed.File("alpha-host", "", "uptime", "^uptime$")
 	if err != nil || !created {
 		t.Fatalf("first fixed-ID request: created=%v err=%v", created, err)
 	}
 	if first.ID != "abababababababababababababababab" {
 		t.Fatalf("unexpected deterministic ID %q", first.ID)
 	}
-	if _, _, err := fixed.File("alpha-host", "whoami", "^whoami$"); err == nil {
+	if _, _, err := fixed.File("alpha-host", "", "whoami", "^whoami$"); err == nil {
 		t.Fatal("a colliding request ID was stored twice")
 	}
 	if got := len(fixed.Pending("alpha-host")); got != 1 {
@@ -185,7 +219,7 @@ func TestConcurrentDuplicateFilingsReturnOneRequest(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			request, _, err := store.File("alpha-host", "uptime", "^uptime$")
+			request, _, err := store.File("alpha-host", "", "uptime", "^uptime$")
 			if err != nil {
 				t.Errorf("file request: %v", err)
 				return

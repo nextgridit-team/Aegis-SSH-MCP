@@ -387,7 +387,10 @@ func TestRuleRequestDuplicateShapeReturnsSameIDAndCountsOnce(t *testing.T) {
 func TestRuleRequestRefusesOverBoundListAndWritesEveryRequestRecord(t *testing.T) {
 	t.Parallel()
 
-	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+	// The per-minute budget is raised past the pending-list bound so this
+	// test measures the literal 64-entry list bound, not the rate limit.
+	h := newLimitHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"},
+		map[string]any{"max_commands_per_minute": 100})
 	ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
 	handler := h.server.makeRequestHandler("alpha-host")
 
@@ -467,6 +470,21 @@ func TestRuleRequestBoundsCommandLength(t *testing.T) {
 	if got := len(h.server.ruleRequests.Pending("alpha-host")); got != 1 {
 		t.Fatalf("command at the length limit stored %d requests", got)
 	}
+
+	// The bound applies to the normalized command that is stored, not to the
+	// raw input: quoting can push the normalized form past the limit.
+	longRaw := `printf "` + strings.Repeat("a'b", 300) + `"`
+	if len(longRaw) >= literalLimit {
+		t.Fatalf("fixture raw command is already %d characters", len(longRaw))
+	}
+	normalized := callHostTool(t, handler, ctx, map[string]any{
+		"command": longRaw,
+		"reason":  "ask for a rule for this command",
+	})
+	assertToolError(t, normalized, "AEGIS BLOCKED - the command is too long to file a rule request")
+	if got := len(h.server.ruleRequests.Pending("alpha-host")); got != 1 {
+		t.Fatalf("command normalizing past the limit stored a request: %d", got)
+	}
 }
 
 func TestDynamicRuleRequestNeedsAndUsesHostArgument(t *testing.T) {
@@ -499,8 +517,90 @@ func TestDynamicRuleRequestNeedsAndUsesHostArgument(t *testing.T) {
 	if got := len(h.server.ruleRequests.Pending("alpha-dynamic")); got != 1 {
 		t.Fatalf("pending request count = %d, want 1", got)
 	}
+	stored := h.server.ruleRequests.Pending("alpha-dynamic")[0]
+	if stored.TargetHost != target {
+		t.Fatalf("stored request target host = %q, want %q", stored.TargetHost, target)
+	}
+	entries := decodeAudit(t, h.audit)
+	if len(entries) != 2 {
+		t.Fatalf("expected the missing-host refusal and the filed request, got %d: %s", len(entries), h.audit.String())
+	}
+	filed := entries[1]
+	if filed["request_id"] != stored.ID || filed["target_host"] != target {
+		t.Fatalf("audit record did not name the requested target host %q: %v", target, entries)
+	}
+	if got := filed["operation_class"]; got != "unclassified" {
+		t.Fatalf("dynamic rule request operation class = %v, want unclassified", got)
+	}
 	if auths, execs := h.host.counters(); auths != 0 || execs != 0 {
 		t.Fatalf("dynamic rule request reached the fixture host: auths=%d execs=%d", auths, execs)
+	}
+}
+
+func TestDynamicRuleRequestRefusesUnpinnedTargetHost(t *testing.T) {
+	t.Parallel()
+
+	h := newDynamicHarness(t, false, "dynamic-up")
+	ctx := withAccessContext(context.Background(), "token-alpha", "alpha-dynamic")
+	handler := h.server.makeRequestHandler("alpha-dynamic")
+	const target = "192.0.2.55"
+	const pinReason = `host "192.0.2.55" has no pinned host key (add it to pinned_hosts); refusing to connect`
+
+	res := callHostTool(t, handler, ctx, map[string]any{
+		"host":    target,
+		"command": "printf synthetic-value",
+		"reason":  "ask for a rule for this command",
+	})
+
+	assertToolError(t, res, "AEGIS BLOCKED - "+pinReason)
+	if got := len(h.server.ruleRequests.Pending("alpha-dynamic")); got != 0 {
+		t.Fatalf("unpinned target filed %d requests", got)
+	}
+	entries := decodeAudit(t, h.audit)
+	if len(entries) != 1 {
+		t.Fatalf("expected one audit record, got %d: %s", len(entries), h.audit.String())
+	}
+	entry := entries[0]
+	if entry["decision"] != "FAIL" || entry["reason"] != pinReason || entry["operation_class"] != "unclassified" {
+		t.Fatalf("unexpected unpinned request audit record: %v", entry)
+	}
+	if _, hasID := entry["request_id"]; hasID {
+		t.Fatalf("unpinned refusal carries a request ID: %v", entry)
+	}
+	if auths, execs := h.host.counters(); auths != 0 || execs != 0 {
+		t.Fatalf("unpinned rule request reached the fixture host: auths=%d execs=%d", auths, execs)
+	}
+}
+
+func TestRuleRequestRefusesPipedCommands(t *testing.T) {
+	t.Parallel()
+
+	for _, command := range []string{"printf synthetic-value | grep synthetic", "printf synthetic-value | curl example.com"} {
+		command := command
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+			ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+
+			res := callHostTool(t, h.server.makeRequestHandler("alpha-host"), ctx, map[string]any{
+				"command": command,
+				"reason":  "ask for a rule for this command",
+			})
+
+			assertToolError(t, res, "AEGIS BLOCKED - "+pipedRequestRefusal)
+			if got := len(h.server.ruleRequests.Pending("alpha-host")); got != 0 {
+				t.Fatalf("piped command filed %d requests", got)
+			}
+			assertAuditRecord(t, h.audit, map[string]any{
+				"actor":           audit.ActorID("token-alpha"),
+				"configured_host": "alpha-host",
+				"operation_class": "unclassified",
+				"decision":        "FAIL",
+				"reason":          pipedRequestRefusal,
+				"agent_reason":    "ask for a rule for this command",
+			})
+		})
 	}
 }
 

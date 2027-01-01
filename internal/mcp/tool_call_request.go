@@ -22,6 +22,13 @@ const stealthRequestRefusal = "rule requests are not available for this host"
 // nothing about who decides the request.
 const requestFiledAnswerFormat = "AEGIS REQUEST FILED - request id: %s"
 
+// pipedRequestRefusal is the reason and answer for a rule request on a piped
+// command.  The derived rule is one anchored pattern for the whole parsed
+// command, while a full-command whitelist matches only the first pipeline
+// segment, so approving it would admit more than the requested command.  The
+// first command by itself is still an allow-list miss and can be requested.
+const pipedRequestRefusal = "piped commands cannot be requested; request the first command by itself"
+
 // rejectStealthHostRequest refuses a rule request for a host that enables
 // stealth mode.  It never applies to a real call or a check.
 func (call *toolCall) rejectStealthHostRequest() *callOutcome {
@@ -59,7 +66,34 @@ func (call *toolCall) handleRuleRequest(validation rules.ValidationResult) *call
 			},
 		}
 	}
+	if call.parsed.HasPipes {
+		return call.requestNotFiled(
+			pipedRequestRefusal,
+			"AEGIS BLOCKED - "+pipedRequestRefusal,
+		)
+	}
 	return call.fileRuleRequest()
+}
+
+// rejectUnpinnedRequestTarget refuses a rule request whose target has no
+// pinned host key, using the same local map lookup the check tool uses.  No
+// name is resolved and no connection is made.  A target that can never be
+// connected to is not something a person can approve a rule for.
+func (call *toolCall) rejectUnpinnedRequestTarget() *callOutcome {
+	if !call.isRequest() {
+		return nil
+	}
+	if _, err := call.execCfg.FingerprintFor(call.execCfg.HostIP); err != nil {
+		return &callOutcome{
+			result: mcp.NewToolResultError("AEGIS BLOCKED - " + err.Error()),
+			entry: audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         err.Error(),
+			},
+		}
+	}
+	return nil
 }
 
 // fileRuleRequest derives the anchored rule from the parsed command and stores
@@ -70,7 +104,7 @@ func (call *toolCall) fileRuleRequest() *callOutcome {
 		return call.requestTooLong()
 	}
 
-	request, _, err := call.server.ruleRequests.File(call.alias, call.parsed.Normalized, rule)
+	request, _, err := call.server.ruleRequests.File(call.alias, call.targetHost, call.parsed.Normalized, rule)
 	if err != nil {
 		return call.requestStoreFailure(err)
 	}
@@ -84,6 +118,7 @@ func (call *toolCall) fileRuleRequest() *callOutcome {
 			RequestID:        request.ID,
 			RequestedCommand: prepareLoggedText(call.parsed.Normalized, call.cfg, audit.NormalizeCommand, audit.Command),
 			DerivedRule:      prepareLoggedText(rule, call.cfg, audit.NormalizeCommand, audit.DerivedRule),
+			TargetHost:       requestTargetHost(call.targetHost, call.cfg),
 		},
 	}
 }

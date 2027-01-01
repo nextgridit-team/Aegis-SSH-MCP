@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"aegis-ssh-mcp/internal/command"
 )
@@ -131,6 +132,23 @@ func TestDerivedRequestRuleAdmitsOnlyTheParsedCommand(t *testing.T) {
 	}
 }
 
+func TestDerivedRequestRuleRejectsPipedCommands(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"printf x | grep y", "printf x | head -n 1"} {
+		parsed, err := command.Parse(text)
+		if err != nil {
+			t.Fatalf("parse %q: %v", text, err)
+		}
+		if !parsed.HasPipes {
+			t.Fatalf("fixture %q did not parse as piped", text)
+		}
+		if rule, ok := DerivedRequestRule(parsed); ok {
+			t.Fatalf("piped command %q produced a derived rule %q", text, rule)
+		}
+	}
+}
+
 func TestDerivedRequestRuleRejectsEmptyAndOversizedCommands(t *testing.T) {
 	t.Parallel()
 
@@ -151,6 +169,23 @@ func TestDerivedRequestRuleRejectsEmptyAndOversizedCommands(t *testing.T) {
 	}
 	if _, ok := parseAndDerive(t, "tool "+strings.Repeat("x", 1001-len("tool "))); ok {
 		t.Fatal("command of 1001 characters produced a rule")
+	}
+
+	// The bound applies to the normalized command text that is stored, not
+	// to the raw input: quoting can make the normalized form longer.
+	raw := `printf "` + strings.Repeat("a'b", 300) + `"`
+	if utf8.RuneCountInString(raw) >= literalLimit {
+		t.Fatalf("fixture raw command is already %d characters", utf8.RuneCountInString(raw))
+	}
+	parsed, err := command.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse raw fixture: %v", err)
+	}
+	if utf8.RuneCountInString(parsed.Normalized) <= literalLimit {
+		t.Fatalf("fixture normalized command is only %d characters", utf8.RuneCountInString(parsed.Normalized))
+	}
+	if rule, ok := DerivedRequestRule(parsed); ok {
+		t.Fatalf("command normalizing past the limit produced rule %q", rule)
 	}
 }
 

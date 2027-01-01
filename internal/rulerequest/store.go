@@ -41,6 +41,10 @@ type Request struct {
 	ID string
 	// Host is the configured host alias the request belongs to.
 	Host string
+	// TargetHost is the caller-named target host of a dynamic profile this
+	// request concerns.  It is empty for a fixed host config, whose Host
+	// already names the host.
+	TargetHost string
 	// Command is the normalized command text that was refused.
 	Command string
 	// Rule is the anchored allow-list pattern derived by the gateway.
@@ -69,27 +73,22 @@ func NewStore() *Store {
 	}
 }
 
-// File stores a request for host with the given command and derived rule.
-// When a pending request for the same command already exists for the host,
-// that request is returned with created false and no entry is added.  When
-// the host's list is full, ErrPendingListFull is returned.  When text exceeds
+// File stores a request for host, naming targetHost for a dynamic profile,
+// with the given command and derived rule.  When a pending request for the
+// same target host and command already exists for the configured host, that
+// request is returned with created false and no entry is added.  When the
+// host's list is full, ErrPendingListFull is returned.  When text exceeds
 // MaxTextLength, ErrTextTooLong is returned.  On any error nothing is stored.
-func (s *Store) File(host, command, rule string) (Request, bool, error) {
-	if host == "" {
-		return Request{}, false, fmt.Errorf("rule request host must not be empty")
-	}
-	if command == "" || rule == "" {
-		return Request{}, false, fmt.Errorf("rule request command and rule must not be empty")
-	}
-	if utf8.RuneCountInString(command) > MaxTextLength || utf8.RuneCountInString(rule) > MaxTextLength {
-		return Request{}, false, ErrTextTooLong
+func (s *Store) File(host, targetHost, command, rule string) (Request, bool, error) {
+	if err := validateFileInput(host, targetHost, command, rule); err != nil {
+		return Request{}, false, err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for _, existing := range s.pending[host] {
-		if existing.Command == command {
+		if existing.Command == command && existing.TargetHost == targetHost {
 			return existing, false, nil
 		}
 	}
@@ -102,14 +101,32 @@ func (s *Store) File(host, command, rule string) (Request, bool, error) {
 		return Request{}, false, err
 	}
 	request := Request{
-		ID:        id,
-		Host:      host,
-		Command:   command,
-		Rule:      rule,
-		CreatedAt: s.now(),
+		ID:         id,
+		Host:       host,
+		TargetHost: targetHost,
+		Command:    command,
+		Rule:       rule,
+		CreatedAt:  s.now(),
 	}
 	s.pending[host] = append(s.pending[host], request)
 	return request, true, nil
+}
+
+// validateFileInput refuses a request with a missing host, command or rule, or
+// with target host, command or rule text longer than MaxTextLength.
+func validateFileInput(host, targetHost, command, rule string) error {
+	if host == "" {
+		return fmt.Errorf("rule request host must not be empty")
+	}
+	if command == "" || rule == "" {
+		return fmt.Errorf("rule request command and rule must not be empty")
+	}
+	if utf8.RuneCountInString(targetHost) > MaxTextLength ||
+		utf8.RuneCountInString(command) > MaxTextLength ||
+		utf8.RuneCountInString(rule) > MaxTextLength {
+		return ErrTextTooLong
+	}
+	return nil
 }
 
 // Pending returns a copy of the pending requests for host in filing order.

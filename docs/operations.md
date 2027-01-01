@@ -394,10 +394,11 @@ remove bind-mounted configs, keys or rules.
   host file loads unchanged and takes the defaults. What changes on update is
   that a caller sending more than 30 commands a minute, or running more than 4
   commands at the same time, for one host is refused until the minute window or
-  the running command frees. The refusal names the limit and the wait, and is
-  recorded in the audit log. Raise the two settings in that host's file for
-  automation that legitimately sends more; the change applies on reload without
-  a restart.
+  the running command frees. A check call and a rule request call count toward
+  the same limits as a command call, holding a running place only while that
+  call runs. The refusal names the limit and the wait, and is recorded in the
+  audit log. Raise the two settings in that host's file for automation that
+  legitimately sends more; the change applies on reload without a restart.
 - **MCP tool answers**: every host tool answer now carries
   `structuredContent.correlation_id` with the audit record's
   `correlation_id`, and a client on a protocol version before `2025-06-18`
@@ -415,9 +416,11 @@ remove bind-mounted configs, keys or rules.
   refused calls should add the `repeated` value of a summary record and accept
   a record without `correlation_id`. Rule request records (from
   `aegis_request_<alias>`) add optional fields `rule_request`, `request_id`,
-  `requested_command` and `derived_rule`, and are always written in full; they
-  do not affect parsers that ignore unknown fields. Update log parsers
-  before upgrading a deployment that reads those fields.
+  `requested_command` and `derived_rule`, and are always written in full; a
+  filed rule request record from a dynamic profile also carries `target_host`
+  whether or not `log_commands` is enabled. They do not affect parsers that
+  ignore unknown fields. Update log parsers before upgrading a deployment that
+  reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a
   small `/tmp` tmpfs.

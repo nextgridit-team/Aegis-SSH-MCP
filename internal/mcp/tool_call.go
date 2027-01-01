@@ -135,6 +135,7 @@ func (call *toolCall) runChecks() *callOutcome {
 		call.resolveExecutionConfig,
 		call.rejectStealthHostCheck,
 		call.rejectStealthHostRequest,
+		call.rejectUnpinnedRequestTarget,
 		call.parseCommand,
 		call.validateCommand,
 		call.rejectUnpinnedCheckTarget,
