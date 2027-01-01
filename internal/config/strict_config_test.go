@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -142,6 +143,114 @@ func TestScanConfigDirFailsOnUnknownField(t *testing.T) {
 		t.Fatalf("expected the scan to fail, got %d loaded hosts", len(cfgs))
 	}
 	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadHostConfigRejectsRepeatedFields(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		body string
+		key  string
+	}{
+		{
+			name: "duplicated redaction patterns",
+			body: `{
+  "alias": "test-host",
+  "host_ip": "192.168.1.10",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "` + testFingerprint + `",
+  "redaction_enabled": true,
+  "redaction_patterns": ["password=\\S+"],
+  "redaction_patterns": []
+}`,
+			key: "redaction_patterns",
+		},
+		{
+			name: "field repeated with different case",
+			body: `{
+  "alias": "test-host",
+  "Alias": "other-host",
+  "host_ip": "192.168.1.10",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "` + testFingerprint + `"
+}`,
+			key: "Alias",
+		},
+		{
+			name: "host repeated inside pinned_hosts",
+			body: `{
+  "config_type": "dynamic",
+  "alias": "linux-dynamic",
+  "ssh_user": "ops",
+  "auth_method": "key",
+  "key_path": "/keys/ops.pem",
+  "rule_profile": "readonly-safe",
+  "pinned_hosts": {
+    "host.example.com": "` + testFingerprint + `",
+    "host.example.com": "` + otherTestFingerprint + `"
+  }
+}`,
+			key: "host.example.com",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := writeConfig(t, dir, "host.json", tc.body)
+
+			_, err := LoadHostConfig(path)
+			if err == nil {
+				t.Fatal("expected a config that repeats a field name to be refused at load")
+			}
+			var loadErr *LoadError
+			if !errors.As(err, &loadErr) {
+				t.Fatalf("expected a load error, got %T: %v", err, err)
+			}
+			if !strings.Contains(err.Error(), "duplicate object key") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("expected error to name the repeated key, got %v", err)
+			}
+		})
+	}
+}
+
+func TestScanConfigDirFailsOnRepeatedField(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeConfig(t, dir, "host.json", `{
+  "alias": "test-host",
+  "host_ip": "192.168.1.10",
+  "ssh_user": "root",
+  "auth_method": "key",
+  "key_path": "/keys/test.pem",
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "`+testFingerprint+`",
+  "redaction_enabled": true,
+  "redaction_patterns": ["password=\\S+"],
+  "redaction_patterns": []
+}`)
+
+	cfgs, err := ScanConfigDir(dir)
+	if err == nil {
+		t.Fatalf("expected the scan to fail, got %d loaded hosts", len(cfgs))
+	}
+	if !strings.Contains(err.Error(), "duplicate object key") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

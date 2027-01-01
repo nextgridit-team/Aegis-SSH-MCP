@@ -105,7 +105,7 @@ A rule file looks like this:
 
 ## Supported Fields
 
-Only the fields listed below are accepted. A field name that is not listed is an error when the file is loaded, and a rule reload that fails keeps the previously loaded profiles active.
+Only the fields listed below are accepted. A field name that is not listed is an error when the file is loaded, a field that appears more than once in the same file (in any letter case) is also an error, and a rule reload that fails keeps the previously loaded profiles active. Every entry in a pattern list must be a non-empty regular expression; an empty or blank entry is refused when the file loads, while a deliberate catch-all such as `.*` stays accepted as an explicit choice.
 
 ### `profile_name`
 
@@ -367,7 +367,7 @@ That means:
 
 - editing a rule file updates the active rule set
 - removing a rule file removes that profile from memory
-- invalid JSON, unknown fields, invalid regex patterns, or a missing whitelist cause rule loading to fail
+- invalid JSON, unknown fields, repeated fields, empty or invalid regex patterns, or a missing whitelist cause rule loading to fail
 - a failed reload keeps the previously active rule set in place
 
 If a rule file fails to load, fix the syntax and save it again.
