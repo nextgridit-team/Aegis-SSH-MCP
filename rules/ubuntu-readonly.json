@@ -30,11 +30,11 @@
     "^snap\\s+(info|connections|logs|tasks)\\s+\\S+(\\s+.*)?$",
     "^systemctl\\s+(status|show|is-active|is-enabled|list-units|list-unit-files)(\\s|$)",
     "^service\\s+\\S+\\s+status(\\s|$)",
-    "^journalctl(\\s|$)",
+    "^journalctl(?: (?:-[abexqrlkmN]+|-[abexqrlkmN]*[unopStTgF](?:\\S+|\\s+(?:\\S+|'[^']*'))|-b -?[0-9]+|--(?:dmesg|system|user|merge|no-pager|full|utc|reverse|catalog|pager-end|quiet|all|disk-usage|list-boots|no-hostname|verify|no-full|show-cursor|no-show-cursor)|--(?:unit|lines|output|priority|since|until|identifier|exclude-identifier|grep|field|output-fields|boot)(?:=|\\s+)(?:\\S+|'[^']*')))*$",
     "^hostnamectl\\s+status(\\s|$)",
     "^timedatectl\\s+status(\\s|$)",
     "^lsb_release\\s+-a(\\s|$)",
-    "^ls(\\s|$)",
+    "^ls(?: -[A-Za-z]+)*(?: /var/log(?:/(?:[^./\\s]|\\.[^./\\s])[^/\\s]*)*/?)?$",
     "^cat\\s+/etc/(os-release|debian_version|lsb-release|issue|issue.net)(\\s|$)",
     "^cat\\s+/var/log/\\S+(\\s|$)",
     "^uname(\\s|$)",
@@ -46,7 +46,7 @@
     "^whoami(\\s|$)"
   ],
   "blacklist_regex": [
-    "^journalctl(\\s+.*)?\\s(-f|--follow|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(\\s|$)",
+    "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
     ";",
     "&&",
     "\\|\\|",
