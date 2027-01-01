@@ -403,7 +403,13 @@ remove bind-mounted configs, keys or rules.
   `configured_host`, `operation_class`, `decision` and `duration_ms`, and no
   longer carry `command_requested` or `output_summary`. A record for a command
   check from `aegis_check_<alias>` also carries `"check": true`; records for
-  real command calls are unchanged and omit the field. Update log parsers
+  real command calls are unchanged and omit the field. Refused calls are now
+  recorded individually up to a small budget per caller and configured host in
+  each one-minute window; further refused calls in that window are counted into
+  summary records carrying `repeated` and no `correlation_id`, with the reason
+  `refused calls counted without an individual record`. Parsers that count
+  refused calls should add the `repeated` value of a summary record and accept
+  a record without `correlation_id`. Update log parsers
   before upgrading a deployment that reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a

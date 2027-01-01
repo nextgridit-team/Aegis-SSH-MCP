@@ -158,10 +158,10 @@ Aegis mandates an **ephemeral lifecycle** for every command:
 Comprehensive auditing and data isolation are critical for ensuring accountability.
 
 ### Structured Audit Logs
-Aegis emits one JSON record per command attempt to standard error (stderr), which is normally captured by container log collectors (e.g. Docker, Vector, or CloudWatch). Every request-scoped record carries:
+Aegis emits one JSON record per command attempt to standard error (stderr), which is normally captured by container log collectors (e.g. Docker, Vector, or CloudWatch). Refused calls beyond a small budget per caller and host in a window are counted into summary records instead of one record each; see [Bounded refusal records](#bounded-refusal-records). Every request-scoped record carries:
 
 - `timestamp`
-- `correlation_id` — a random 128-bit identifier generated for that tool call, so one request can be followed across logs
+- `correlation_id` — a random 128-bit identifier generated for that tool call, so one request can be followed across logs; omitted on a refusal summary record, which stands for several calls
 - `actor` — `local-stdio`, or `key:<12 hex>` derived from the SHA-256 of the caller's bearer token; the token itself is never stored
 - `configured_host` — the alias of the host config that served the call, never a caller-supplied target
 - `operation_class` — the validated executable name (for example `uptime`) when the rule profile accepted the executable, or `unclassified` when the request failed before parsing or the executable was not accepted
@@ -171,6 +171,7 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `check` — `true` on a record for a command check from `aegis_check_<alias>`; omitted on records for real command calls. A check record has `decision` `PASS` when the command would be allowed and `FAIL` when it would be refused
 - `duration_ms`, and `exit_code` when a command exited non-zero
+- `repeated` — present only on a refusal summary record (see [Bounded refusal records](#bounded-refusal-records)); how many refused calls the record counts
 
 ### Finding the record for an answer
 
@@ -193,7 +194,34 @@ docker compose logs aegis-ssh-mcp | grep -F '"correlation_id":"<id>"'
 The ID is a random 128-bit hex value for each tool call and does not encode
 the host, the caller or the command. A disguised refusal (`stealth_mode`)
 carries it exactly as a successful answer does. `aegis_status` writes no audit
-record and carries no request ID.
+record and carries no request ID. A refused call whose record was counted into
+a summary record (see [Bounded refusal records](#bounded-refusal-records)) has
+no record of its own, so its request ID appears only in the answer.
+
+### Bounded refusal records
+
+Refused calls are recorded individually up to a small budget for each caller
+and configured host in each one-minute window: the first 10 refusal records.
+Further refused calls for that caller and host in the same window are counted
+instead of written out one by one. The gateway writes a summary record each
+time the count it is holding back reaches 1, 2, 4, 8 and so on, so the records
+a caller that repeats refused calls adds grow with the logarithm of the
+refusal count, not with the refusal count itself.
+
+A summary record carries `decision` `FAIL`, `operation_class` `unclassified`,
+the `actor` and `configured_host` it belongs to, the `reason` `refused calls
+counted without an individual record`, and `repeated` holding how many refused
+calls the record counts. It carries `"check": true` when the counted refusals
+came from `aegis_check_<alias>`, and it carries no `correlation_id` because it
+stands for several calls. Every refused call is represented in the audit
+stream either by its own record or by a summary count. When a window ends, and
+when the server stops, any count still held back is written as one summary
+record.
+
+Records with any other decision (`PASS`, `ERROR`, `CANCELLED`), records for
+allowed command checks and gateway lifecycle records are written in full, one
+per call, as before. Each caller and host pair has its own budget, and a
+refused call recorded in full keeps its usual fields and its `correlation_id`.
 
 By default the record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
 

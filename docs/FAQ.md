@@ -109,6 +109,7 @@ The audit record includes:
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
 - `check` (`true` on a record for a command check from `aegis_check_<alias>`; omitted for real command calls)
 - duration, and the exit code when a command exited non-zero
+- `repeated`, only on a refusal summary record: how many refused calls the record counts. Refused calls are recorded individually up to a small budget per caller and configured host in each one-minute window; further refused calls in that window are counted into summary records instead of one record each. See [docs/security.md](security.md#bounded-refusal-records).
 
 A host config can opt in to recording the command text with
 `"log_commands": true`. The record then adds `command` (the normalized command
@@ -127,7 +128,8 @@ Every answer to a host tool call also carries that call's correlation ID: in
 the MCP answer's `structuredContent.correlation_id`, and as a short
 `[request id: <id>]` line at the end of the text for clients on a protocol
 version before `2025-06-18`. Search the audit log for the value to find the
-record for an answer.
+record for an answer. A refused call whose record was counted into a summary
+record has no record of its own, so its request ID appears only in the answer.
 
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
 
