@@ -128,20 +128,20 @@ func (a *AegisServer) wrapSSEAuth() http.Handler {
 			return
 		}
 
-		alias, next, ok := a.handlerForRequestPath(r.URL.Path)
+		target, ok := a.resolveSSEEndpointPath(r.URL.Path)
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
 
-		ctx, err := a.authenticatedContextForRequest(r, alias)
+		ctx, err := a.authorizeSSERequest(r, target)
 		if err != nil {
 			setBearerChallenge(w, err)
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(ctx))
+		a.sseHandlerForAlias(target.alias).ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -190,12 +190,18 @@ func (a *AegisServer) authenticatedContextForRequest(r *http.Request, requestedA
 	return withAccessContext(r.Context(), token, alias), nil
 }
 
-func (a *AegisServer) handlerForRequestPath(path string) (string, http.Handler, bool) {
+type sseEndpointRequest struct {
+	endpointAlias string
+	alias         string
+	found         bool
+}
+
+func (a *AegisServer) resolveSSEEndpointPath(path string) (sseEndpointRequest, bool) {
 	a.mu.RLock()
 	cfg := a.sseCfg
 	a.mu.RUnlock()
 	if cfg == nil {
-		return "", nil, false
+		return sseEndpointRequest{}, false
 	}
 
 	basePath := strings.TrimRight(strings.TrimSpace(cfg.BasePath), "/")
@@ -203,26 +209,44 @@ func (a *AegisServer) handlerForRequestPath(path string) (string, http.Handler, 
 		basePath = "/mcp"
 	}
 	if !strings.HasPrefix(path, basePath+"/") {
-		return "", nil, false
+		return sseEndpointRequest{}, false
 	}
 
 	remainder := strings.TrimPrefix(path, basePath+"/")
 	parts := strings.Split(strings.Trim(remainder, "/"), "/")
 	if len(parts) != 2 {
-		return "", nil, false
+		return sseEndpointRequest{}, false
 	}
 	if parts[1] != "sse" && parts[1] != "message" {
-		return "", nil, false
+		return sseEndpointRequest{}, false
 	}
 
+	request := sseEndpointRequest{endpointAlias: parts[0]}
 	a.mu.RLock()
 	alias, ok := a.pathAliases[parts[0]]
 	a.mu.RUnlock()
-	if !ok {
-		return "", nil, false
+	if ok {
+		request.alias = alias
+		request.found = true
 	}
 
-	return alias, a.sseHandlerForAlias(alias), true
+	return request, true
+}
+
+func (a *AegisServer) authorizeSSERequest(r *http.Request, target sseEndpointRequest) (context.Context, error) {
+	requestedAlias := target.endpointAlias
+	if target.found {
+		requestedAlias = target.alias
+	}
+
+	ctx, err := a.authenticatedContextForRequest(r, requestedAlias)
+	if err != nil {
+		return nil, err
+	}
+	if !target.found {
+		return nil, fmt.Errorf("bearer token is not authorized for this endpoint")
+	}
+	return ctx, nil
 }
 
 func (a *AegisServer) sseHandlerForAlias(alias string) http.Handler {

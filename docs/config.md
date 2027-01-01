@@ -653,6 +653,8 @@ Produces:
 http://localhost:8443/mcp/prod_box/sse
 ```
 
+Requests to `/mcp/<alias>/sse` or `/mcp/<alias>/message` for an alias that is not configured receive the same authentication response as a configured alias until a valid bearer token for that endpoint is presented.
+
 ## Client Connection Examples
 
 For a host config like:
