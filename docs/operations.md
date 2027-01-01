@@ -92,7 +92,7 @@ process argument list or a log.
 | `--dir <folder>` | Install folder (default `~/aegis-ssh-mcp`). |
 | `--version <tag>` | Image tag to install: `latest` (default) or a published tag such as `v1.2.3` or `sha-<commit>`. |
 | `--file-ref <ref>` | Download `docker-compose.yml` and the bundled rule profiles from this branch, tag or commit instead of the ref that matches the image tag. The image still comes from `--version`. |
-| `--port <port>` | Host port for MCP over SSE, published on `127.0.0.1` only (default `8443`). |
+| `--port <port>` | Host port for MCP over HTTP (Streamable HTTP and SSE), published on `127.0.0.1` only (default `8443`). |
 | `--host-name <name>` | Short host alias: 1 to 32 lowercase letters, digits or hyphens. |
 | `--host <address>` | Hostname or IP address of the host. |
 | `--ssh-port <port>` | SSH port on the host (default `22`). |
@@ -144,7 +144,8 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/
   --profile docker-readonly --fingerprint SHA256:<fingerprint>
 ```
 
-Each host gets its own key, bearer token, config file and endpoint
+Each host gets its own key, bearer token, config file, Streamable HTTP endpoint
+`http://localhost:<port>/mcp/<alias>/http` and legacy SSE endpoint
 `http://localhost:<port>/mcp/<alias>/sse`. Existing hosts, configs, keys and
 tokens are kept.
 
@@ -180,7 +181,7 @@ tokens are kept.
    ```
 
    The shipped file publishes `127.0.0.1:8443` only and mounts `configs`,
-   `rules` and `keys` read-only. Do not publish cleartext SSE beyond loopback;
+   `rules` and `keys` read-only. Do not publish cleartext HTTP beyond loopback;
    see [security.md](security.md#boundary-1-client-to-aegis-gateway).
 
 4. Start and verify:
@@ -191,15 +192,15 @@ tokens are kept.
    ```
 
    A healthy start logs `Registered N host tool(s)`, the loaded rule profiles,
-   and the SSE listener address. For a stdio deployment, run the image with
+   and the HTTP listener address. For a stdio deployment, run the image with
    `-i` and send an MCP `initialize` request on stdin; `scripts/verify-image.sh`
    does that check.
 
-5. Confirm the SSE endpoint is authenticating:
+5. Confirm the HTTP endpoint is authenticating:
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8443/mcp/<alias>/sse
-   # 401 without a bearer token
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8443/mcp/<alias>/http
+   # 401 without a bearer token (the SSE path /mcp/<alias>/sse returns 401 too)
    ```
 
 ## Upgrade
@@ -315,7 +316,7 @@ the config, then remove the old one after verification.
    allowed, and each host keeps its own list.
 2. Move the client to the new token and verify one call.
 3. Remove the old token. The gateway re-validates the token against the live
-   config on every SSE request, so the old token is rejected as soon as the
+   config on every HTTP request, so the old token is rejected as soon as the
    watcher resyncs, including on sessions that were already open.
 4. Audit records identify the caller as `key:<12 hex>` derived from the token;
    the actor label changes with the token, which is expected.
@@ -377,8 +378,28 @@ the strict-mode decision and an rsyslog example.
   answered with the newest legacy revision, `2025-11-25`. A request that omits
   `protocolVersion` is answered with `2025-03-26`. The gateway does not cap
   negotiation below the SDK. Tools capability is advertised with
-  `tools.listChanged: true`. stdio is the default transport; SSE is opt-in with
-  `AEGIS_TRANSPORT=sse`.
+  `tools.listChanged: true`. stdio is the default transport; HTTP serving is
+  opt-in with `AEGIS_TRANSPORT=sse`, which serves Streamable HTTP and legacy
+  SSE on the same listener.
+- **Streamable HTTP endpoint**: each host config now exposes
+  `/mcp/<alias>/http` beside `/mcp/<alias>/sse` and `/mcp/<alias>/message`,
+  using the same bearer token and TLS settings. It is the recommended endpoint
+  for new clients. SSE paths, settings and client examples keep working
+  unchanged. Streamable HTTP requires the bearer token on every request, binds
+  each session to the host alias and caller token, caps concurrent sessions at
+  `64` per host endpoint, expires idle sessions after `30` minutes, limits POST
+  bodies to `1 MiB`, and rejects oversized/unknown/ended sessions with `413` or
+  `404`. A closed connection still cancels the running command.
+- **Origin header check**: every request carrying an `Origin` header must name
+  the `AEGIS_SSE_BASE_URL` origin or an entry of the new optional
+  `AEGIS_SSE_ALLOWED_ORIGINS` setting (comma-separated); other, malformed or
+  `null` origins receive `403 Forbidden`. Browser clients that worked with the
+  previous wildcard CORS headers must add their origin to
+  `AEGIS_SSE_ALLOWED_ORIGINS`. Non-browser clients send no `Origin` header and
+  are unaffected.
+- **Listener timeouts**: request headers are read within `10s` and idle
+  keep-alive connections are closed after `120s`; held HTTP/SSE streams are not
+  idle connections.
 - **MCP tool metadata**: `tools/list` sends an `annotations` object on every
   tool and `required` on every input schema. `aegis_status` and each host's
   check tool `aegis_check_<alias>` are marked read-only (`readOnlyHint: true`,
@@ -386,7 +407,7 @@ the strict-mode decision and an rsyslog example.
   host command tools are marked `readOnlyHint: false`, `destructiveHint: true`,
   `idempotentHint: false`, `openWorldHint: true`. Clients that compare raw tool
   metadata should expect those fields.
-- **SSE message responses**: POSTs to the host-scoped message endpoint return
+- **Legacy SSE message responses**: POSTs to the host-scoped message endpoint return
   `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
   SSE `message` event on the open stream. Clients must read responses from the
   stream rather than the POST body.

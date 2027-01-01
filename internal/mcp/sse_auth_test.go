@@ -19,6 +19,8 @@ func sseEndpointCases() []sseEndpointCase {
 		{name: "unknown sse", method: http.MethodGet, path: "/mcp/unknown-host/sse"},
 		{name: "configured message", method: http.MethodPost, path: "/mcp/alpha-host/message", body: messageBody},
 		{name: "unknown message", method: http.MethodPost, path: "/mcp/unknown-host/message", body: messageBody},
+		{name: "configured streamable", method: http.MethodPost, path: "/mcp/alpha-host/http", body: messageBody},
+		{name: "unknown streamable", method: http.MethodPost, path: "/mcp/unknown-host/http", body: messageBody},
 	}
 }
 
@@ -107,6 +109,7 @@ func TestSSENonEndpointPathsAreNotFound(t *testing.T) {
 		"/mcp/alpha-host/other",
 		"/mcp/unknown-host/other",
 		"/mcp/alpha-host/sse/extra",
+		"/mcp/alpha-host/http/extra",
 		"/not-the-base-path/alpha-host/sse",
 	}
 	for _, path := range paths {

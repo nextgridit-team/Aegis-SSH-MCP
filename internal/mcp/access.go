@@ -13,6 +13,19 @@ import (
 
 type accessContextKey struct{}
 
+// sseSessionContextKey marks a request handled by the legacy SSE transport so
+// only its sessions are recorded in the SSE session authorization map.
+type sseSessionContextKey struct{}
+
+func withSSESessionContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sseSessionContextKey{}, true)
+}
+
+func isSSESessionContext(ctx context.Context) bool {
+	marked, ok := ctx.Value(sseSessionContextKey{}).(bool)
+	return ok && marked
+}
+
 type accessContext struct {
 	Token string
 	Alias string
@@ -114,6 +127,25 @@ func extractAPIKeyFromRequest(r *http.Request) string {
 		return strings.TrimSpace(authHeader[7:])
 	}
 	return ""
+}
+
+// authenticateBearerRequest validates the Authorization bearer token against
+// the live config and requires it to belong to the requested host endpoint.
+func (a *AegisServer) authenticateBearerRequest(r *http.Request, requestedAlias string) (accessContext, error) {
+	token := extractAPIKeyFromRequest(r)
+	if token == "" {
+		return accessContext{}, fmt.Errorf("missing bearer token")
+	}
+
+	alias, ok := a.aliasForAPIKey(token)
+	if !ok {
+		return accessContext{}, fmt.Errorf("invalid bearer token")
+	}
+	if alias != requestedAlias {
+		return accessContext{}, fmt.Errorf("bearer token is not authorized for this endpoint")
+	}
+
+	return newAccessContext(token, alias), nil
 }
 
 func endpointBasePath(basePath, alias string) string {
