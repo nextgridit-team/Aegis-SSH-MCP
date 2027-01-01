@@ -39,8 +39,9 @@ type Entry struct {
 	// ConfiguredHost is the alias of the host config that served the call,
 	// never the caller-supplied target argument.
 	ConfiguredHost string `json:"configured_host,omitempty"`
-	// OperationClass is the validated executable name (for example "uptime"),
-	// or "unclassified" when the request could not be parsed.
+	// OperationClass is the validated executable name (for example "uptime")
+	// when the rule profile accepted the executable, or "unclassified" when
+	// the request could not be parsed or the executable was not accepted.
 	OperationClass string `json:"operation_class"`
 	// Decision is one of: PASS | FAIL | ERROR | CANCELLED | SYSTEM.
 	Decision string `json:"decision"`
@@ -127,10 +128,12 @@ func (l *Logger) System(action, decision, reason string) {
 
 var operationClassPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 
-// OperationClass normalises a parsed executable name into a bounded,
-// non-sensitive class label.  Anything that does not look like a plain
-// program name collapses to "unclassified" so a crafted token cannot smuggle
-// data into the audit stream.
+// OperationClass normalises an executable name into a bounded label for the
+// audit stream.  A value that does not look like a plain program name
+// collapses to "unclassified".  The label bounds the shape and length of the
+// text but cannot judge its meaning, so a caller must record a refused
+// command's executable only when the rule profile accepted it, and record
+// "unclassified" otherwise.
 func OperationClass(executable string) string {
 	if operationClassPattern.MatchString(executable) {
 		return executable
