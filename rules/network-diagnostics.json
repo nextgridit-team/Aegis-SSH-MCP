@@ -16,7 +16,7 @@
   ],
   "whitelist_regex": [
     "^ip\\s+(addr(\\s+(show|list)(\\s+.*)?)?|route(\\s+(show|list|get)(\\s+.*)?)?|link(\\s+(show|list)(\\s+.*)?)?|neigh(\\s+(show|list)(\\s+.*)?)?)$",
-    "^ss(\\s+.*)?$",
+    "^ss(?: (?:-[HQOnralBoempTisZzb460tuwxSM]+|-f (?:unix|inet|inet6|link|netlink|vsock|tipc|xdp)|-A (?:!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp)(?:,!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp))*|'!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp)(?:,!?(?:all|inet|tcp|udp|raw|unix|packet|netlink|unix_dgram|unix_stream|unix_seqpacket|packet_raw|packet_dgram|sctp|tipc|vsock_stream|vsock_dgram|xdp|mptcp))*')))*$",
     "^netstat(\\s+.*)?$",
     "^ping6?(\\s+.*)?$",
     "^traceroute(\\s+.*)?$",
@@ -30,6 +30,7 @@
   "blacklist_regex": [
     "^ip\\s+(addr|route|link|neigh)\\s+(add|del|delete|replace|flush|set|change|append|prepend)(\\s|$)",
     "^arp( .*)? (-[A-Za-z]*[sdf][A-Za-z]*|--(?:del(?:e(?:t(?:e)?)?)?|se(?:t)?|f(?:i(?:l(?:e)?)?)?))( |=|$)",
+    "^ss(?: .*)? (?:-[A-Za-z0-9]*[KDF][^ ]*|--(?:k(?:i(?:l(?:l)?)?)?|d(?:i(?:a(?:g)?)?)?|fi(?:l(?:t(?:e(?:r)?)?)?)?))(?: |=|$)",
     ";",
     "&&",
     "\\|\\|",
