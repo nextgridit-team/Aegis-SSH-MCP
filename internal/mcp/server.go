@@ -29,6 +29,11 @@ type AegisServer struct {
 	ruleEngine *rules.Engine
 	logger     *audit.Logger
 
+	// refusals writes audit entries and bounds how many refusal records one
+	// caller can add for one host.  It is created with the server and kept
+	// across config reloads.
+	refusals *refusalRecorder
+
 	watcher    *fsnotify.Watcher
 	configsDir string
 	rulesDir   string
@@ -77,6 +82,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		mcpSrv:            mcpSrv,
 		ruleEngine:        ruleEngine,
 		logger:            logger,
+		refusals:          newRefusalRecorder(nil),
 		watcher:           watcher,
 		configsDir:        configsDir,
 		rulesDir:          rulesDir,
@@ -158,6 +164,7 @@ func (a *AegisServer) Stop() {
 			defer cancel()
 			_ = httpSrv.Shutdown(ctx)
 		}
+		a.refusals.Flush(a.logger)
 		_ = a.watcher.Close()
 	})
 }

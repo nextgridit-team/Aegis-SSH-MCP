@@ -66,6 +66,18 @@ with `decision` `PASS` when the command would be allowed or `FAIL` when it
 would be refused. An allowed check is not a permit: the command tool checks the
 command again in full before it runs.
 
+Refused calls, including refused checks, are recorded individually up to a
+small budget per caller actor and configured host alias in each one-minute
+window (10 records). Further refused calls for that pair in the window are
+counted instead of written out one by one: the gateway writes a summary record
+when the count held back reaches 1, 2, 4, 8 and so on, with `decision` `FAIL`,
+`operation_class` `unclassified`, `reason` `refused calls counted without an
+individual record`, `repeated` holding the counted refused calls, `check: true`
+for counted refused checks, and no `correlation_id`. A window end or server
+stop writes the count still held back as one summary record. Records for
+`PASS`, `ERROR`, `CANCELLED` and gateway lifecycle events are written in full
+as before.
+
 Every host tool answer carries the call's random 128-bit `correlation_id` in
 `structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
 to the audit record, for successful, refused and failed calls alike. A client
@@ -218,6 +230,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- .github
 |   `-- workflows
 |       |-- docker-publish.yml
+|       |-- fuzz.yml
 |       `-- vulnerability-scan.yml
 |-- .gitignore
 |-- .golangci.yml
@@ -253,7 +266,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   `-- logger_test.go
 |   |-- command
 |   |   |-- command.go
-|   |   `-- command_test.go
+|   |   |-- command_test.go
+|   |   |-- fuzz_test.go
+|   |   `-- shellwords_test.go
 |   |-- config
 |   |   |-- loader.go
 |   |   |-- loader_test.go
@@ -262,6 +277,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |-- mcp
 |   |   |-- access.go
 |   |   |-- access_test.go
+|   |   |-- audit_refusals.go
+|   |   |-- audit_refusals_test.go
 |   |   |-- audit_reason_test.go
 |   |   |-- check_tool_test.go
 |   |   |-- isolation_test.go
@@ -306,9 +323,13 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- engine.go
 |   |   |-- engine_test.go
 |   |   |-- firewall_profiles_test.go
+|   |   |-- fuzz_seeds_test.go
+|   |   |-- fuzz_test.go
 |   |   |-- logs_readonly_find_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
+|   |   |-- pipeline_fuzz_test.go
+|   |   |-- pipeline_oracle_test.go
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
@@ -539,6 +560,7 @@ Responsibilities:
 - watch config and rule directories
 - enforce one-host-per-endpoint behavior for SSE and Streamable HTTP sessions
 - start stdio or HTTPS serving (Streamable HTTP and SSE on one listener)
+- write each call's audit record and bound the refusal records one caller can add for one host
 
 Key files:
 
@@ -547,6 +569,13 @@ Key files:
   - host access index building
   - host-scoped access context helpers
   - alias visibility helpers
+- `audit_refusals.go`
+  - the audit write path: ordinary records pass through, refused calls are
+    recorded individually up to a per-caller, per-host budget in a one-minute
+    window, and further refusals are counted into summary records carrying
+    `repeated`
+  - the count still held back is written at a window end and when the server
+    stops
 - `reason.go`
   - `reason` argument schema option and refusal message
   - untrusted reason extraction, normalization and host redaction
@@ -767,6 +796,12 @@ Workflows:
   checks `gofmt`, runs `golangci-lint` with the checked-in `.golangci.yml`,
   runs `go vet`, the race tests and `govulncheck`, checks the compose file and
   builds and smoke-tests the image.
+- `.github/workflows/fuzz.yml` — the `short` job runs the three Go fuzz targets
+  for a fixed 60 seconds each on pull requests and the merge queue; the `long`
+  job runs the same targets nightly and on manual dispatch, with the per-target
+  time set by the `fuzztime` input. The `long` job refuses a `fuzztime` that is
+  not a positive Go duration or exceeds 110 minutes, because three sequential
+  runs must fit its 360-minute budget; the check runs before any fuzz step.
 - `.github/workflows/vulnerability-scan.yml` — runs `govulncheck ./...` once a
   week on `main` and on manual dispatch.
 
@@ -796,7 +831,9 @@ Important implementation detail:
 - the listener validates the `Origin` header against the configured allowlist plus the base URL origin and answers a refused origin `403 Forbidden`
 - Streamable HTTP sessions, request bodies and listener waits are bounded (session cap, idle expiry, body size limit, header and idle timeouts)
 - the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
+- Go fuzz targets cover `command.Parse`, the check of a parsed command against the bundled profiles, and the pipeline filters; pull requests run each for a fixed short time, and the nightly `Fuzz` workflow or a manual dispatch runs them longer
 - the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
+- refused calls are recorded individually up to a budget of 10 records per caller actor and configured host alias in each one-minute window; further refusals for that pair are counted into summary records carrying `repeated` and no `correlation_id`, written when the held-back count reaches 1, 2, 4, 8 and so on, at a window end and when the server stops
 - HTTP transport requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback

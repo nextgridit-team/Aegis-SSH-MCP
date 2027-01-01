@@ -320,3 +320,118 @@ func TestCorrelationIDTravelsOverJSONRPC(t *testing.T) {
 		t.Fatalf("JSON-RPC result text = %v, want the plain output", content[0])
 	}
 }
+
+// lastAuditCheckEntry returns the call's single audit record, requires it to
+// be the record of the call whose answer carries the given correlation ID,
+// and requires it to record the call as a check.
+func lastAuditCheckEntry(t *testing.T, auditLog interface{ String() string }, correlationID string) map[string]any {
+	t.Helper()
+
+	entries := decodeAudit(t, auditLog)
+	if len(entries) != 1 {
+		t.Fatalf("expected exactly one audit record for the call, got %d: %s", len(entries), auditLog.String())
+	}
+	entry := entries[0]
+	entryID, hasID := entry["correlation_id"].(string)
+	if !hasID || entryID != correlationID {
+		t.Fatalf("audit record correlation_id %v does not match the answer's %q", entry["correlation_id"], correlationID)
+	}
+	if entry["check"] != true {
+		t.Fatalf("audit record of a check call does not carry check: true: %v", entry)
+	}
+	return entry
+}
+
+// TestCheckToolAnswersCarryCorrelationID extends the answer tests to the
+// check tool: it answers through the same shared handler path as the command
+// tool, so its answers carry the correlation ID and the audit record of the
+// same call matches and records the call as a check.
+func TestCheckToolAnswersCarryCorrelationID(t *testing.T) {
+	t.Run("allowed check", func(t *testing.T) {
+		h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+		ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+
+		res := callHostTool(t, h.server.makeCheckHandler("alpha-host"), ctx, map[string]any{
+			"command": "uptime",
+			"reason":  "check host availability",
+		})
+
+		if res.IsError {
+			t.Fatalf("expected an allowed check, got error %q", resultText(t, res))
+		}
+		id := answerCorrelationID(t, res)
+		entry := lastAuditCheckEntry(t, h.audit, id)
+		if entry["decision"] != "PASS" {
+			t.Fatalf("allowed check audit decision = %v, want PASS", entry["decision"])
+		}
+	})
+
+	t.Run("refused check", func(t *testing.T) {
+		h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+		ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+
+		res := callHostTool(t, h.server.makeCheckHandler("alpha-host"), ctx, map[string]any{
+			"command": "printf synthetic-value",
+			"reason":  "check host availability",
+		})
+
+		if !res.IsError {
+			t.Fatalf("expected a refused check, got %+v", res)
+		}
+		id := answerCorrelationID(t, res)
+		entry := lastAuditCheckEntry(t, h.audit, id)
+		if entry["decision"] != "FAIL" {
+			t.Fatalf("refused check audit decision = %v, want FAIL", entry["decision"])
+		}
+	})
+}
+
+// TestStealthHostCheckAnswersCarryDistinctCorrelationIDs pins that on a
+// stealth host the allowed and refused check answers stay identical in text
+// while each call carries its own correlation ID, matching the audit record
+// of the same call.
+func TestStealthHostCheckAnswersCarryDistinctCorrelationIDs(t *testing.T) {
+	const fakeAnswer = "bash: synthetic disguise 9f3a"
+	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+	updateAlphaHostConfig(t, h.server.configsDir, func(cfg map[string]any) {
+		cfg["stealth_mode"] = true
+		cfg["fake_response"] = fakeAnswer
+	})
+	if err := h.server.syncConfigs(); err != nil {
+		t.Fatalf("resync configs: %v", err)
+	}
+	ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+	handler := h.server.makeCheckHandler("alpha-host")
+
+	h.audit.Reset()
+	allowed := callHostTool(t, handler, ctx, map[string]any{
+		"command": "uptime",
+		"reason":  "check host availability",
+	})
+	allowedID := answerCorrelationID(t, allowed)
+	allowedEntry := lastAuditCheckEntry(t, h.audit, allowedID)
+
+	h.audit.Reset()
+	refused := callHostTool(t, handler, ctx, map[string]any{
+		"command": "printf synthetic-value",
+		"reason":  "check host availability",
+	})
+	refusedID := answerCorrelationID(t, refused)
+	refusedEntry := lastAuditCheckEntry(t, h.audit, refusedID)
+
+	if allowedID == refusedID {
+		t.Fatalf("two check calls received the same correlation_id %q", allowedID)
+	}
+	if resultText(t, allowed) != resultText(t, refused) {
+		t.Fatalf("stealth host check answers differ by command: %q vs %q",
+			resultText(t, allowed), resultText(t, refused))
+	}
+	for name, entry := range map[string]map[string]any{"allowed": allowedEntry, "refused": refusedEntry} {
+		if entry["decision"] != "FAIL" || entry["reason"] != stealthCheckRefusal {
+			t.Fatalf("%s check audit record = %v, want a FAIL refusal for the stealth check", name, entry)
+		}
+		if entry["operation_class"] != "unclassified" {
+			t.Fatalf("%s check refusal recorded an operation class: %v", name, entry)
+		}
+	}
+}
