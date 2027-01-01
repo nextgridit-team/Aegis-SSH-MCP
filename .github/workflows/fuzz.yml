@@ -1,0 +1,133 @@
+name: Fuzz
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Fuzz time per target as a Go duration (for example 30m; 110m at most)
+        required: false
+        default: 30m
+  schedule:
+    - cron: '41 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  short:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ./go.mod
+          cache-dependency-path: ./go.sum
+      - name: Fuzz the command parser
+        run: >-
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime=60s -fuzzminimizetime=5s
+          -timeout=5m ./internal/command/
+      - name: Fuzz the bundled profile check
+        run: >-
+          go test -run='^$' -fuzz='^FuzzBundledProfileValidation$' -fuzztime=60s
+          -fuzzminimizetime=5s -timeout=5m ./internal/rules/
+      - name: Fuzz the pipeline filters
+        run: >-
+          go test -run='^$' -fuzz='^FuzzPipelineFilters$' -fuzztime=60s
+          -fuzzminimizetime=5s -timeout=5m ./internal/rules/
+
+  long:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      FUZZTIME: ${{ github.event.inputs.fuzztime || '15m' }}
+    steps:
+      - name: Validate the fuzz time
+        env:
+          # Three sequential runs must fit the 360-minute job budget, and each
+          # step's own go test timeout is 350m: 3 * 110m leaves 30m for setup
+          # and seed-corpus runs, so a longer input is refused before any fuzz
+          # step starts instead of exhausting the job partway.
+          MAX_FUZZTIME: 110m
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import re
+          import sys
+
+          UNITS = {
+              "ns": 1e-9,
+              "us": 1e-6,
+              "\u00b5s": 1e-6,
+              "\u03bcs": 1e-6,
+              "ms": 1e-3,
+              "s": 1.0,
+              "m": 60.0,
+              "h": 3600.0,
+          }
+          TERM = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ns|us|\u00b5s|\u03bcs|ms|s|m|h)")
+
+
+          def parse_duration(text):
+              raw = text.strip()
+              sign = 1.0
+              if raw[:1] in ("+", "-"):
+                  sign = -1.0 if raw[0] == "-" else 1.0
+                  raw = raw[1:]
+              if raw == "0":
+                  return 0.0
+              terms = TERM.findall(raw)
+              if not terms or "".join(number + unit for number, unit in terms) != raw:
+                  raise ValueError("not a Go duration")
+              return sign * sum(float(number) * UNITS[unit] for number, unit in terms)
+
+
+          def main():
+              raw = os.environ["FUZZTIME"]
+              limit = parse_duration(os.environ["MAX_FUZZTIME"])
+              try:
+                  seconds = parse_duration(raw)
+              except ValueError:
+                  sys.exit(f"fuzztime {raw!r} is not a Go duration such as 30m or 1h30m")
+              if seconds <= 0:
+                  sys.exit(f"fuzztime {raw!r} must be a positive duration")
+              if seconds > limit:
+                  sys.exit(
+                      f"fuzztime {raw!r} is too long: the long job runs three targets "
+                      f"in sequence within its 360-minute budget, so the limit is "
+                      f"{os.environ['MAX_FUZZTIME']}"
+                  )
+
+
+          main()
+          PYTHON
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ./go.mod
+          cache-dependency-path: ./go.sum
+      - name: Fuzz the command parser
+        run: >-
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime="${FUZZTIME}"
+          -fuzzminimizetime=5s -timeout=350m ./internal/command/
+      - name: Fuzz the bundled profile check
+        run: >-
+          go test -run='^$' -fuzz='^FuzzBundledProfileValidation$' -fuzztime="${FUZZTIME}"
+          -fuzzminimizetime=5s -timeout=350m ./internal/rules/
+      - name: Fuzz the pipeline filters
+        run: >-
+          go test -run='^$' -fuzz='^FuzzPipelineFilters$' -fuzztime="${FUZZTIME}"
+          -fuzzminimizetime=5s -timeout=350m ./internal/rules/
