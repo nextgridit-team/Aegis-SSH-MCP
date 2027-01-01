@@ -5,6 +5,10 @@ FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df0
 
 ARG TARGETOS
 ARG TARGETARCH
+# Build version stamped into the binary; CI sets it to the commit SHA or tag.
+# The default matches the internal/version fallback, so an unset or empty
+# build argument can never stamp an empty version over it.
+ARG AEGIS_VERSION=dev
 
 # Security: run build as non-root
 RUN addgroup -S aegis && adduser -S aegis -G aegis
@@ -22,7 +26,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build \
-    -ldflags="-w -s -extldflags=-static" \
+    -ldflags="-w -s -extldflags=-static -X aegis-ssh-mcp/internal/version.Version=${AEGIS_VERSION:-dev}" \
     -trimpath \
     -o /out/aegis-ssh-mcp \
     .

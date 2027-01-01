@@ -3,11 +3,28 @@ package mcp
 import (
 	"strings"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
 
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/version"
 )
+
+// TestStatusMessageCarriesBuildVersion pins that the aegis_status answer
+// reads the version from the version package instead of a hardcoded string.
+// The version is stamped with a synthetic value so a hardcoded fallback
+// ("dev" or any other literal) fails this assertion.
+func TestStatusMessageCarriesBuildVersion(t *testing.T) {
+	old := version.Version
+	version.Version = "probe-stamp-1234"
+	defer func() { version.Version = old }()
+
+	msg := statusMessage(time.Now(), []string{"alpha-host"}, []string{"readonly"})
+	if !strings.Contains(msg, "Aegis-SSH-MCP probe-stamp-1234\n") {
+		t.Fatalf("status message did not carry the build version %q: %q", version.Version, msg)
+	}
+}
 
 func TestExecutionConfigForDynamicRequestUsesHostArgument(t *testing.T) {
 	t.Parallel()

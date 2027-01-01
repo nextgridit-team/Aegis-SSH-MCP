@@ -358,6 +358,32 @@ remove bind-mounted configs, keys or rules.
 - **Rollback**: digest-pinned rollback is supported for the image. Config
   rollback is a separate operation; see backup/restore above.
 
+## Version of a running gateway
+
+The gateway reports one build version in three places, and they always agree:
+
+- the start banner on stderr,
+- the `serverInfo.version` field of the MCP `initialize` reply,
+- the first line of the `aegis_status` tool answer.
+
+Published images carry the version of the commit or tag they were built from:
+`sha-<full-commit>` for `main` images and the tag name (for example `v1.1.0`)
+for release images. A binary built from source with a plain `go build` reports
+`dev`.
+
+To read the version of a running container, send one `initialize` request over
+stdio; the reply carries the version:
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"version-check","version":"1"}}}' \
+  | docker run --rm -i --network none "$AEGIS_IMAGE" \
+  | grep -o '"serverInfo":{"name":"[^"]*","version":"[^"]*"'
+```
+
+The start banner prints the same value on stderr when the container starts.
+`scripts/verify-image.sh` also performs this check for a digest-pinned
+reference.
+
 ## Published tags and recorded digests
 
 `main` publishes `sha-<full-commit>` and `latest`; version tags (`v*` and
