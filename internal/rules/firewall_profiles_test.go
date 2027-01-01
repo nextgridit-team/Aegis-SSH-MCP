@@ -83,6 +83,9 @@ func TestBundledFirewallProfilesAllowAndRefuse(t *testing.T) {
 				"firewall-cmd --get-active-zones",
 				"firewall-cmd --get-default-zone",
 				"firewall-cmd --list-services",
+				"firewall-cmd --get-zones",
+				"firewall-cmd --list-ports",
+				"firewall-cmd --list-rich-rules",
 			},
 			refused: []string{
 				"nft list ruleset extra",
