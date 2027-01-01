@@ -136,9 +136,9 @@ Best practice:
 
 Not full RBAC in the IAM sense.
 
-What Aegis has today for remote HTTP/SSE use:
+What Aegis has today for remote HTTP use (Streamable HTTP and legacy SSE):
 
-- one endpoint per host config
+- one endpoint per host config and transport
 - one or more bearer tokens per host config
 - tool visibility limited to that host endpoint
 - command execution limited to that same host
@@ -191,24 +191,39 @@ So the answer is:
 
 ## Is there host isolation?
 
-Yes, for SSE deployments.
+Yes, for HTTP deployments.
 
 Each host config becomes:
 
-- its own endpoint path
+- its own endpoint path and transport
 - its own SSH tool
 - its own bearer-token boundary
 
 Example:
 
-- `/mcp/docker/sse`
-- `/mcp/proxmox-node/sse`
+- `/mcp/docker/http` (Streamable HTTP, recommended for new clients)
+- `/mcp/docker/sse` (legacy SSE, unchanged)
+- `/mcp/proxmox-node/http`
 
-A token for one host is not allowed to call another host's endpoint.
+A token for one host is not allowed to call another host's endpoint. A
+Streamable HTTP session is also bound to the host alias and caller token that
+created it, so another key of the same host cannot use that session.
 
 Important nuance:
 
 - in `stdio` mode there is no HTTP bearer-token boundary, so all tools are visible to the local client process
+
+## Which HTTP transport should a new client use?
+
+Streamable HTTP at `/mcp/<alias>/http` is the recommended endpoint for new
+clients: it is the current MCP transport, and every request carries the bearer
+token. The legacy SSE endpoints (`/mcp/<alias>/sse` and `/mcp/<alias>/message`)
+and the existing client examples keep working unchanged.
+
+If the client is a browser page from another origin, add that page's origin to
+`AEGIS_SSE_ALLOWED_ORIGINS`; requests with an unlisted or `null` `Origin`
+header are refused with `403`. Non-browser clients send no `Origin` header and
+need no change.
 
 ## Is there session persistence?
 
@@ -223,9 +238,11 @@ There is:
 
 For SSE transport, Aegis does keep a temporary in-memory MCP session mapping for auth continuity, but that is not the same thing as a persistent remote shell.
 
+For Streamable HTTP, Aegis keeps bounded in-memory MCP sessions: at most 64 concurrent sessions per host endpoint, idle sessions expire after 30 minutes, and `DELETE` ends a session. A session ID alone gives no access; the bearer token is required on every request.
+
 If Aegis restarts:
 
-- those SSE session bindings are lost
+- those HTTP session bindings are lost
 - clients reconnect and create new ones
 
 ## Are shell injections mitigated?

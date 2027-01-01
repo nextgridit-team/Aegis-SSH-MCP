@@ -25,7 +25,7 @@ Quick links:
 - [How it works](#how-it-works)
 - [Core concepts](#core-concepts)
 - [Security model](#security-model)
-- [Client example: LibreChat](#client-example-librechat)
+- [Client example](#client-example)
 - [Documentation](#documentation)
 - [Product page](https://www.nextgridit.com/products/aegis-ssh-mcp/)
 - [Report an issue](https://github.com/nextgridit-team/Aegis-SSH-MCP/issues)
@@ -107,10 +107,10 @@ No persistent shell is handed to the agent.
 +-------------------+
 | MCP Client / LLM  |
 | Claude / OpenAI   |
-| LibreChat / SSE   |
+| MCP client / HTTP |
 +---------+---------+
           |
-          | MCP over HTTP/SSE or stdio
+          | MCP over Streamable HTTP, legacy SSE or stdio
           |
 +---------v---------+
 | Aegis-SSH-MCP     |
@@ -144,15 +144,16 @@ Each JSON file in [`configs/`](configs/) describes either one fixed remote host 
 
 A fixed host config creates:
 
-- one MCP endpoint
+- one MCP endpoint per transport (Streamable HTTP and legacy SSE)
 - one host-scoped SSH tool
 - one assigned rule profile
-- one bearer-token boundary for SSE
+- one bearer-token boundary for HTTP
 
 For example, a host with alias `docker` becomes:
 
 ```text
-/mcp/docker/sse
+/mcp/docker/http     (Streamable HTTP, recommended for new clients)
+/mcp/docker/sse      (legacy SSE, unchanged)
 ```
 
 If one agent needs access to two hosts, add Aegis twice in the MCP client: one endpoint and one token per host alias.
@@ -239,7 +240,7 @@ Aegis uses defense in depth. It is not one magic security layer; it is several s
 
 | Boundary | What protects it | Who owns it |
 | :--- | :--- | :--- |
-| Client to Aegis | Bearer token per host alias, optional TLS/HTTPS | Aegis / operator |
+| Client to Aegis | Bearer token per host alias on every request, Origin allowlist, optional TLS/HTTPS | Aegis / operator |
 | Aegis runtime | Shell-less distroless container running as nonroot | Aegis |
 | Command checks | Parsing, shell feature rejection, argument checks, restricted pipeline filters | Aegis |
 | Aegis to host | Short-lived SSH sessions and host fingerprint pinning | Aegis / operator |
@@ -271,22 +272,23 @@ The `reason` argument must not hold secrets; the gateway logs it as untrusted te
 
 `host_key_fingerprint` is required for fixed-host configs, and `pinned_hosts` is required for dynamic profiles; both are covered above.
 
-## Client example: LibreChat
+## Client example
+
+Streamable HTTP is the recommended endpoint for new clients (the legacy SSE
+endpoint and a LibreChat example are in [`docs/config.md`](docs/config.md)):
 
 ```yaml
-mcpSettings:
-  allowedDomains:
-    - "192.168.100.184"
-
 mcpServers:
   aegis-docker:
-    type: sse
-    url: "http://192.168.100.184:8443/mcp/docker/sse"
+    type: http
+    url: "http://192.168.100.184:8443/mcp/docker/http"
     headers:
       Authorization: "Bearer change-me-docker-key"
-    timeout: 120000
-    initTimeout: 30000
 ```
+
+Browser clients send an `Origin` header and must have that origin in
+`AEGIS_SSE_ALLOWED_ORIGINS`; non-browser clients send no `Origin` header and
+need no extra setting.
 
 ## Documentation
 
@@ -316,7 +318,7 @@ Aegis has an early-stage API and an operational runtime.
 
 Current capabilities include:
 
-- MCP over HTTP/SSE
+- MCP over Streamable HTTP (recommended) and legacy SSE
 - MCP over stdio
 - multi-host configuration
 - rule-based command validation

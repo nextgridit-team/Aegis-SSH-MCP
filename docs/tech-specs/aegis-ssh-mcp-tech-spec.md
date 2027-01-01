@@ -54,25 +54,35 @@ the tool definition, so a changed `require_reason` value shows in `tools/list`.
 Primary deployment transport:
 
 - `HTTPS`
-- `SSE`
+- `Streamable HTTP` (recommended for new clients) at `/mcp/<host-alias>/http`
+- `SSE` (legacy clients unchanged) at `/mcp/<host-alias>/sse` and `/mcp/<host-alias>/message`
 - one Aegis instance per port
-- one host-scoped MCP endpoint per config file
-- one host-scoped bearer token boundary per endpoint
+- one host-scoped MCP endpoint per config file and transport
+- one host-scoped bearer token boundary per host alias, shared by both transports
 
 Local fallback transport:
 
 - `stdio`
-- optional insecure `HTTP + SSE` when `AEGIS_SSE_DISABLE_TLS=true`
+- optional insecure `HTTP + Streamable HTTP + SSE` when `AEGIS_SSE_DISABLE_TLS=true`
 
-### HTTPS SSE access model
+### HTTPS transport access model
 
-This project now treats HTTPS SSE as the recommended operator-facing deployment model.
+This project treats HTTPS as the recommended operator-facing deployment model.
+Both the Streamable HTTP endpoint and the legacy SSE endpoints are served by
+the same listener, with the same TLS settings and the same bearer-token check.
 An explicit insecure no-TLS mode also exists for local or lab use.
 
-Connection pattern:
+Connection patterns:
 
 ```text
-GET /mcp/HOST_ALIAS/sse
+POST /mcp/HOST_ALIAS/http               (Streamable HTTP, recommended)
+GET/DELETE /mcp/HOST_ALIAS/http         (Streamable HTTP listening stream and session end)
+Authorization: Bearer YOUR_TOKEN
+```
+
+```text
+GET /mcp/HOST_ALIAS/sse                 (legacy SSE, unchanged)
+POST /mcp/HOST_ALIAS/message?sessionId=...
 Authorization: Bearer YOUR_TOKEN
 ```
 
@@ -80,7 +90,9 @@ Meaning:
 
 - the port identifies the Aegis service instance
 - the endpoint path identifies the host surface
-- the bearer token must be valid for that same host surface
+- the bearer token must be valid for that same host surface on every transport
+- a browser request carrying an `Origin` header must name an allowed origin; see
+  "Origin header validation" below
 
 Important behavior:
 
@@ -106,7 +118,7 @@ Query-string tokens are not part of the recommended deployment path.
 
 ### Session auth behavior
 
-Implementation notes:
+Legacy SSE implementation notes:
 
 - the initial SSE request authenticates with a bearer token
 - that token and host alias are bound to the generated session ID
@@ -119,6 +131,61 @@ That last point matters: config changes apply to existing SSE sessions without r
 
 Message POSTs return `202 Accepted` with an empty body; the JSON-RPC response is
 delivered as an SSE `message` event on the open stream.
+
+Streamable HTTP implementation notes:
+
+- the `initialize` POST authenticates with a bearer token and returns an
+  `Mcp-Session-Id` header; every later POST, GET and DELETE requires a valid
+  bearer token for the same host endpoint
+- the session is bound to the host endpoint and to the caller token that created
+  it; a session ID alone, another host's key, or another key of the same host is
+  refused (`401` for missing/wrong/other-host keys, `404 Invalid session ID`
+  for a session owned by a different caller)
+- a Streamable HTTP session ID is not accepted by the legacy SSE message
+  endpoint, and SSE sessions are not recorded in the Streamable HTTP session store
+- `DELETE /mcp/<alias>/http` ends the session; later requests carrying that
+  session ID receive `404 Invalid session ID`
+- a GET listening stream requires a session ID and is ended when the session
+  expires or the server shuts down
+- config changes (for example a revoked token) take effect on the next request
+  because the bearer token is checked against the live config every time
+
+### Origin header validation
+
+The MCP Streamable HTTP specification asks servers to validate the `Origin`
+header against DNS rebinding. The listener applies one check to both transports:
+
+- a request without an `Origin` header (CLI, server-side, stdio-style HTTP
+  clients) is not affected by the check and still needs its bearer token
+- `Origin` is parsed strictly as `http://` or `https://` with a host and optional
+  port, no path, query, fragment, user info, wildcard or `null`
+- the canonical origin must equal the origin of `AEGIS_SSE_BASE_URL` or one
+  entry of `AEGIS_SSE_ALLOWED_ORIGINS` (comma-separated list)
+- a refused origin receives `403 Forbidden` before authentication or any MCP
+  handler runs; an allowed browser request receives matching CORS headers
+  (`Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, allowed headers
+  and methods, and `Access-Control-Expose-Headers: Mcp-Session-Id`)
+
+Consequence for browser clients that worked with the previous wildcard CORS
+headers: browser requests always carry `Origin`, so a browser page served from
+another origin must now be listed in `AEGIS_SSE_ALLOWED_ORIGINS`. A page served
+from the `AEGIS_SSE_BASE_URL` origin is allowed without extra configuration.
+Non-browser MCP clients send no `Origin` header and keep working unchanged.
+
+### Transport limits
+
+- Streamable HTTP sessions: at most `64` concurrent sessions per host endpoint;
+  a new `initialize` beyond the limit receives `503 Service Unavailable` with
+  `Retry-After: 30`; an idle session expires after `30` minutes
+- Streamable HTTP request bodies: at most `1 MiB`; a larger POST receives
+  `413 Request Entity Too Large` before the MCP handler runs
+- Legacy SSE message POST bodies remain bounded by the MCP SDK default (`4 MiB`)
+- Listener timeouts: `10s` to read request headers and `120s` idle keep-alive
+  timeout between requests; held streams are not idle connections
+- Command waits remain bounded by the host settings `timeout_seconds` and
+  `command_timeout_seconds`; a closed connection cancels the running command
+- Shutdown closes Streamable HTTP listening streams before the listener is shut
+  down, so a held stream does not delay shutdown
 
 ## Repo Layout
 
@@ -177,6 +244,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
 |   |   |-- operation_class_test.go
+|   |   |-- origin.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
 |   |   |-- server.go
@@ -186,13 +254,18 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- sse_startup_test.go
 |   |   |-- sse_test.go
 |   |   |-- sse_transport_test.go
+|   |   |-- streamable_http.go
+|   |   |-- streamable_http_test.go
+|   |   |-- streamable_sessions.go
+|   |   |-- streamable_sessions_test.go
 |   |   |-- tool_call.go
 |   |   |-- tool_call_checks.go
 |   |   |-- tool_call_command.go
 |   |   |-- tool_call_execute.go
 |   |   |-- tool_call_handler_test.go
 |   |   |-- tool_registry.go
-|   |   `-- tool_registry_test.go
+|   |   |-- tool_registry_test.go
+|   |   `-- transport_lifecycle_test.go
 |   |-- redact
 |   |   |-- redact.go
 |   |   `-- redact_test.go
@@ -272,9 +345,11 @@ Directory resolution behavior:
 - otherwise local `configs/` and `rules/` are preferred from the repo root
 - final fallback is `/configs` and `/rules` for container runs
 
-### SSE environment variables
+### HTTP transport environment variables
 
-When `AEGIS_TRANSPORT=sse`, these settings matter:
+When `AEGIS_TRANSPORT=sse`, these settings matter. The listener serves both
+the Streamable HTTP endpoint (`/mcp/<alias>/http`) and the legacy SSE endpoints
+(`/mcp/<alias>/sse`, `/mcp/<alias>/message`) with the same settings:
 
 - `AEGIS_SSE_ADDR`
   - default: `:8443`
@@ -293,18 +368,27 @@ When `AEGIS_TRANSPORT=sse`, these settings matter:
   - when `true`, Aegis serves plain HTTP instead of HTTPS
   - when `true`, `AEGIS_SSE_BASE_URL` must use `http://`
   - when `true`, cert and key files are not required
+- `AEGIS_SSE_ALLOWED_ORIGINS`
+  - optional, default: empty
+  - comma-separated list of browser origins allowed in addition to the
+    `AEGIS_SSE_BASE_URL` origin, for example
+    `https://chat.example.com,https://console.example.com`
+  - each entry must be a bare `http://` or `https://` origin (scheme, host and
+    optional port, no path, wildcard or `null`); a malformed entry fails start-up
 
-If no `api_keys` are configured across the host configs, SSE startup fails intentionally.
+If no `api_keys` are configured across the host configs, HTTP transport startup
+fails intentionally.
 Missing or invalid bearer tokens return `401 Unauthorized` with a `WWW-Authenticate: Bearer ...` challenge.
 When TLS is disabled, the server logs a warning at startup.
 
-The SSE handler applies the MCP SDK's DNS-rebinding protection with no
+Both MCP HTTP handlers apply the MCP SDK's DNS-rebinding protection with no
 allowed-hosts list configured. A request arriving over a loopback connection
 must carry a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`, with
 or without a port); any other `Host` header is answered `403 Forbidden` before
-any SSE handler runs. A same-host reverse proxy must rewrite `Host` to the
+any MCP handler runs. A same-host reverse proxy must rewrite `Host` to the
 loopback name it dials. The behaviour is pinned by
-`TestSSELoopbackHostHeaderProtectionIsPinned`.
+`TestSSELoopbackHostHeaderProtectionIsPinned` and
+`TestStreamableHTTPLoopbackHostHeaderProtection`.
 
 ## Package Responsibilities
 
@@ -416,13 +500,13 @@ Responsibilities:
 - register host tools
 - expose `aegis_status`
 - watch config and rule directories
-- enforce one-host-per-endpoint behavior for SSE sessions
-- start stdio or HTTPS SSE serving
+- enforce one-host-per-endpoint behavior for SSE and Streamable HTTP sessions
+- start stdio or HTTPS serving (Streamable HTTP and SSE on one listener)
 
 Key files:
 
 - `access.go`
-  - request bearer-token extraction
+  - request bearer-token extraction and the shared bearer check
   - host access index building
   - host-scoped access context helpers
   - alias visibility helpers
@@ -448,10 +532,18 @@ Key files:
 - `tool_annotations.go`
   - explicit MCP risk annotations for the status and host command tools
 - `sse.go`
-  - HTTPS listener setup
-  - per-host endpoint routing
-  - CORS handling
-  - session-aware auth wrapper
+  - HTTPS listener setup and shared HTTP timeouts
+  - per-host endpoint routing for SSE and Streamable HTTP
+  - Origin validation and CORS handling
+  - session-aware auth wrapper for legacy SSE
+- `origin.go`
+  - strict Origin parsing and the allowed-origin policy
+  - CORS response headers for allowed browser origins
+- `streamable_http.go`
+  - per-host Streamable HTTP handler setup
+  - session ownership callback, session admission limits and shutdown
+- `streamable_sessions.go`
+  - bounded Streamable HTTP session manager (session cap, idle expiry, termination)
 
 ## Config Model
 
@@ -529,9 +621,9 @@ Notes:
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
-- `api_keys` are effectively required for HTTPS SSE access because SSE startup requires at least one configured token somewhere in the config set
-- for HTTPS SSE, those configured values are expected to be sent as bearer tokens in the `Authorization` header
-- for HTTPS SSE, those configured values must not be reused across different host configs
+- `api_keys` are effectively required for HTTP transport access because HTTP start-up requires at least one configured token somewhere in the config set
+- for HTTP transport, those configured values are expected to be sent as bearer tokens in the `Authorization` header on every request
+- for HTTP transport, those configured values must not be reused across different host configs
 
 Operator note:
 
@@ -543,12 +635,14 @@ For unauthenticated local stdio:
 
 - all tools are visible
 
-For authenticated SSE:
+For authenticated HTTP transport (Streamable HTTP and SSE):
 
-- endpoint path is `/mcp/<sanitized-host-alias>/sse`
+- Streamable HTTP endpoint path is `/mcp/<sanitized-host-alias>/http`
+- legacy SSE endpoint paths are `/mcp/<sanitized-host-alias>/sse` and `/mcp/<sanitized-host-alias>/message`
 - `tools/list` is filtered to the single allowed host for that endpoint/token pair
 - dynamic profile endpoints still expose only that profile's tool, but the tool schema includes a required `host` argument
 - authenticated requests are expected to use `Authorization: Bearer <token>`
+- every Streamable HTTP request must carry the bearer token; the session ID adds no authority on its own
 - `aegis_status` remains visible
 - `aegis_status` only lists the host for that endpoint
 - direct `tools/call` attempts against unauthorized hosts are blocked even if a client guesses a tool name
@@ -573,6 +667,8 @@ Behavior:
 - token-to-host mappings are rebuilt on every config sync
 - host-endpoint routing is rebuilt on every config sync
 - active SSE sessions pick up those token mapping changes on the next request
+- active Streamable HTTP sessions pick up token changes on the next request because the bearer token is checked every time
+- removing a host closes its SSE handlers and Streamable HTTP handlers, ending held listening streams
 
 ## Container and Deployment Model
 
@@ -590,9 +686,9 @@ Compose behavior:
 
 - pulls from GHCR instead of building locally
 - defaults to `latest`
-- checked-in example now defaults to HTTP SSE with TLS disabled for easier local startup
+- checked-in example now defaults to HTTP with TLS disabled for easier local startup
 - HTTPS remains available by uncommenting the TLS env vars and cert mount
-- serves one host-scoped endpoint per config file on the same SSE port
+- serves one host-scoped Streamable HTTP endpoint and the legacy SSE endpoints per config file on the same port
 - mounts (read-only in the container):
   - `./configs` -> `/configs`
   - `./rules` -> `/rules`
@@ -615,7 +711,8 @@ Current compose env defaults:
 Operator note:
 
 - if you change the port, hostname, or both, update `AEGIS_SSE_BASE_URL` to match the externally reachable HTTPS address
-- client URLs should use `/mcp/<host-alias>/sse`, not a shared `/mcp/sse` path
+- new clients should use `/mcp/<host-alias>/http` (Streamable HTTP, recommended) or `/mcp/<host-alias>/sse` (legacy SSE), never a shared `/mcp/sse` path
+- browser clients sending an `Origin` header must have that origin in `AEGIS_SSE_ALLOWED_ORIGINS` (or match `AEGIS_SSE_BASE_URL`); non-browser clients need no Origin setting
 - if you intentionally disable TLS, switch `AEGIS_SSE_BASE_URL` to `http://...` and treat that deployment as local-only or lab-only
 
 ## GitHub Actions Image Publishing
@@ -651,13 +748,16 @@ Important implementation detail:
 - raw command strings are not executed directly
 - a normalized shell-safe command is executed instead
 - command validation occurs before any SSH connection attempt
-- host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for SSE sessions
+- host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for both Streamable HTTP and SSE sessions
+- Streamable HTTP checks the bearer token on every request and binds each session to the host endpoint and caller token; a session ID alone gives no access
+- the listener validates the `Origin` header against the configured allowlist plus the base URL origin and answers a refused origin `403 Forbidden`
+- Streamable HTTP sessions, request bodies and listener waits are bounded (session cap, idle expiry, body size limit, header and idle timeouts)
 - the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
 - the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
-- HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
+- HTTP transport requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
-- TLS is required for the recommended SSE deployment model
+- TLS is required for the recommended deployment model
 
 ## Validation Performed In This Session
 
@@ -686,6 +786,22 @@ Not performed here:
 
 - a live HTTPS container run
 - an end-to-end external SSE client handshake against a running container
+
+### Streamable HTTP transport validation
+
+Completed:
+
+- added the per-host Streamable HTTP endpoint at `/mcp/<host-alias>/http`
+- shared the bearer-token check, host scoping, TLS settings and Origin validation with SSE
+- added session ownership binding, session cap, idle expiry, request body limit and listener timeouts
+- added external HTTP tests for both transports: start, list, call, refused call, wrong key, other host key, ended session and cancelled command
+- documented both transports, with Streamable HTTP recommended for new clients, and the browser Origin behaviour
+
+Verification:
+
+- `go test ./internal/mcp/ -count=1`
+- `go test -race ./internal/mcp/ -count=1`
+- `go test ./... -count=1`
 
 ## Maintenance Rules
 

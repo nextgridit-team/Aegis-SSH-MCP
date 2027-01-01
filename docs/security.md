@@ -15,7 +15,7 @@ Aegis enforces multiple clear trust boundaries to isolate clients, the gateway i
 |   AI Agent/LLM    |
 +---------+---------+
           |
-          | Boundary 1: API Token + TLS (SSE)
+          | Boundary 1: API Token + TLS (HTTP) + Origin check
           v
 +-------------------+
 |   Aegis Gateway   | <-- Hardened Distroless Sandbox (Boundary 3)
@@ -29,9 +29,10 @@ Aegis enforces multiple clear trust boundaries to isolate clients, the gateway i
 ```
 
 ### Boundary 1: Client to Aegis Gateway
-- **Authentication**: Access to Aegis SSE (Server-Sent Events) endpoints requires a Bearer Authorization Token configured in `api_keys` on a per-host basis. 
-- **Encryption**: Transport security (HTTPS/TLS) is mandatory for anything other than a same-machine client. The shipped Compose file publishes the SSE port on `127.0.0.1` only and leaves TLS disabled; to serve LAN clients, enable TLS with a certificate in `/certs` (or terminate TLS at a reverse proxy) and publish to a specific LAN address. Cleartext SSE must never be published beyond loopback, because bearer tokens and command output travel in it.
-- **Tenant Isolation**: Each host configuration file behaves as a separate endpoint and authentication boundary. An API key for one host alias cannot access or execute commands on another.
+- **Authentication**: Access to the Aegis HTTP endpoints requires a Bearer Authorization Token configured in `api_keys` on a per-host basis. Both the Streamable HTTP endpoint (`/mcp/<alias>/http`) and the legacy SSE endpoints (`/mcp/<alias>/sse`, `/mcp/<alias>/message`) use the same bearer check. Streamable HTTP requires the token on every request; a session ID alone gives no access.
+- **Encryption**: Transport security (HTTPS/TLS) is mandatory for anything other than a same-machine client. The shipped Compose file publishes the port on `127.0.0.1` only and leaves TLS disabled; to serve LAN clients, enable TLS with a certificate in `/certs` (or terminate TLS at a reverse proxy) and publish to a specific LAN address. Cleartext HTTP must never be published beyond loopback, because bearer tokens and command output travel in it.
+- **Origin validation**: Every request that carries an `Origin` header (as browser requests do) must name an allowed origin: the origin of `AEGIS_SSE_BASE_URL` or an origin listed in `AEGIS_SSE_ALLOWED_ORIGINS`. Any other, malformed or `null` origin is answered `403 Forbidden` before authentication, which blocks DNS-rebinding pages from driving a loopback-published gateway. A same-origin page or a listed browser origin receives matching CORS headers; non-browser clients send no `Origin` header and are unaffected. Browser clients that relied on the previous wildcard CORS headers must add their origin to `AEGIS_SSE_ALLOWED_ORIGINS`.
+- **Tenant Isolation**: Each host configuration file behaves as a separate endpoint and authentication boundary. An API key for one host alias cannot access or execute commands on another. A Streamable HTTP session is bound to the host alias and caller token that created it.
 
 ### Boundary 2: Aegis to Remote Host
 - **Authentication**: Aegis connects using standard, secure SSH protocols with strong authentication (Ed25519/RSA private keys or password auth).
@@ -184,13 +185,17 @@ Redaction patterns are a safety net, not a guarantee; review them against the co
 Every host tool takes a `reason` argument: one short sentence about the goal of the command, for example "Check whether the disk is full, because the backup failed". It is required by default, and a call without one (or with an empty one) is refused before any connection is made. Its value is untrusted text recorded as a claim only: it never changes the allow/refuse decision and is never sent to the remote host. Before it is logged it is normalized to one line, capped at 300 characters, with line breaks, control characters and other characters that render no visible glyph (including Unicode format characters, variation selectors, fillers and combining marks that do not follow a base character) flattened to spaces, and written as a JSON string value so it cannot forge a second audit record. A reason that contains no visible character counts as empty and is refused when a reason is required. When `redaction_enabled` is on, the host's `redaction_patterns` run over the complete reason both as received and in its cleaned one-line form before it is shortened, so a cut cannot leave part of a secret behind; if redaction fails the reason is omitted from the audit record instead of being written unredacted, and a host that requires a reason refuses the call before any connection. For existing installations whose clients send fixed calls without a reason, set `"require_reason": false` in that host's config to make the argument optional; the change applies on reload.
 
 ### Caller Isolation and Revocation
-Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every SSE request. Authentication is required for every well-formed SSE endpoint path, whether or not that path names a configured host: a request without a valid bearer token receives the same authentication response for an unknown alias as for a configured one, and only paths outside the `/<base-path>/<alias>/(sse|message)` shape return `404`. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its SSE session was established earlier.
+Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every HTTP request. Authentication is required for every well-formed endpoint path, whether or not that path names a configured host: a request without a valid bearer token receives the same authentication response for an unknown alias as for a configured one, and only paths outside the `/<base-path>/<alias>/(http|sse|message)` shape return `404`. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its session was established earlier.
+
+Streamable HTTP sessions add two bindings. Every request must present the bearer token for the same host alias, and the session ID is bound to the caller token that created it: a session ID alone, another host's key, or another key of the same host is refused (`404 Invalid session ID` for a session owned by a different caller). `DELETE` ends the session and later requests carrying that ID receive `404`. A Streamable HTTP session ID is not accepted by the legacy SSE message endpoint, and legacy SSE session authorization behavior is unchanged.
+
+Streamable HTTP transport resources are bounded so a caller cannot hold the gateway open indefinitely: at most `64` concurrent sessions per host endpoint (a further `initialize` receives `503 Service Unavailable` with `Retry-After: 30`), idle sessions expire after `30` minutes, held listening streams end when their session expires or the server shuts down, POST bodies are capped at `1 MiB` (`413 Request Entity Too Large`), and the listener uses a `10s` header read timeout and a `120s` idle keep-alive timeout. Legacy SSE message POST bodies remain bounded by the MCP SDK default (`4 MiB`).
 
 ### Output Limits
 Every host config has a per-stream capture cap, `max_output_bytes` (default `65536`, maximum `16777216`). Output beyond the cap is discarded at capture time instead of buffered, and the tool response is marked with the matching truncation notice (`[stdout truncated at the configured output limit]` or `[stderr truncated at the configured output limit]`). This keeps a chatty or hostile command from exhausting gateway memory or flooding the model context.
 
 ### Cancellation
-When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. The audit record for that attempt is written with decision `CANCELLED`. Connection setup is bounded by `timeout_seconds`, and an in-progress command is bounded by `command_timeout_seconds` (default `30`), so an unresponsive peer or a command that never ends cannot hold a call or its resources indefinitely.
+When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. This holds for both transports: a Streamable HTTP POST that is closed while the command runs, and an SSE client whose event stream is closed, cancel the running command. The audit record for that attempt is written with decision `CANCELLED`. Connection setup is bounded by `timeout_seconds`, and an in-progress command is bounded by `command_timeout_seconds` (default `30`), so an unresponsive peer or a command that never ends cannot hold a call or its resources indefinitely.
 
 ### Output Redaction
 To prevent sensitive information (such as database credentials, API keys, or private system keys) from being returned to the AI model or client, Aegis supports **regex-based output redaction**:
@@ -208,7 +213,7 @@ The shipped `docker-compose.yml` is written so the first install is closed by de
 
 | Setting | Shipped value | Why |
 | :--- | :--- | :--- |
-| `ports` | `127.0.0.1:8443:8443` | The SSE listener is reachable only from the Docker host. Publishing `8443:8443` would expose cleartext bearer tokens to every interface. |
+| `ports` | `127.0.0.1:8443:8443` | The HTTP listener is reachable only from the Docker host. Publishing `8443:8443` would expose cleartext bearer tokens to every interface. |
 | `AEGIS_SSE_DISABLE_TLS` | `"true"` | Accepted only because the port is loopback-only. Set to `"false"` with a certificate before publishing to a LAN address or reverse proxy. |
 | `cap_drop` / `no-new-privileges` / `read_only` | `ALL`, enabled, enabled | The runtime container starts with no capabilities, cannot gain privileges, and has a read-only root filesystem with a small `/tmp` tmpfs. |
 
