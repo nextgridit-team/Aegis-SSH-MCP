@@ -338,20 +338,18 @@ func TestExecuteContextCancelsWhenServerNeverAnswersRequestID(t *testing.T) {
 
 	fixture := startRequestIDFixture(t, requestIDFixtureOptions{output: "late output", acceptEnv: true, stallEnv: true})
 	cfg := fixture.hostConfig(t, true)
-	cfg.TimeoutSeconds = 5
+	cfg.TimeoutSeconds = 10
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithCancel(WithRequestID(context.Background(), syntheticRequestID))
 	defer cancel()
-	ctx = WithRequestID(ctx, syntheticRequestID)
+	done := startExecuteContext(ctx, cfg, "uptime")
 
-	start := time.Now()
-	_, err := ExecuteContext(ctx, cfg, "uptime")
-	if err == nil || !strings.Contains(err.Error(), "command cancelled") {
-		t.Fatalf("expected a cancellation error, got %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("cancellation did not interrupt the env request promptly: %s", elapsed)
-	}
+	waitForObserved(t, "the AEGIS_REQ env request", 5*time.Second, func() bool {
+		return len(fixture.offeredEnv()) == 1
+	})
+	cancelledAt := time.Now()
+	cancel()
+	awaitCancelledExecution(t, done, cancelledAt, "the env request")
 
 	envs := fixture.offeredEnv()
 	if len(envs) != 1 || envs[0].Value != syntheticRequestID {
@@ -371,19 +369,18 @@ func TestExecuteContextCancelsRunningCommandWithRequestIDEnabled(t *testing.T) {
 		delay:     3 * time.Second,
 	})
 	cfg := fixture.hostConfig(t, true)
+	cfg.TimeoutSeconds = 10
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithCancel(WithRequestID(context.Background(), syntheticRequestID))
 	defer cancel()
-	ctx = WithRequestID(ctx, syntheticRequestID)
+	done := startExecuteContext(ctx, cfg, "uptime")
 
-	start := time.Now()
-	_, err := ExecuteContext(ctx, cfg, "uptime")
-	if err == nil || !strings.Contains(err.Error(), "command cancelled") {
-		t.Fatalf("expected a cancellation error, got %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("cancellation did not interrupt the command promptly: %s", elapsed)
-	}
+	waitForObserved(t, "the command to start", 5*time.Second, func() bool {
+		return fixture.execCount() == 1
+	})
+	cancelledAt := time.Now()
+	cancel()
+	awaitCancelledExecution(t, done, cancelledAt, "the command")
 
 	envs := fixture.offeredEnv()
 	if len(envs) != 1 || envs[0].Name != RequestIDEnvName || envs[0].Value != syntheticRequestID {
