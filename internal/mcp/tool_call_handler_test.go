@@ -391,3 +391,53 @@ func TestToolCallHandlerPinsEachExit(t *testing.T) {
 		})
 	})
 }
+
+func TestToolCallHandlerPinsCheckOrder(t *testing.T) {
+	t.Run("empty command comes before caller authorization", func(t *testing.T) {
+		h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+		ctx := withAccessContext(context.Background(), "token-beta", "beta-host")
+
+		res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctx, map[string]any{
+			"command": "   ",
+			"reason":  "check host availability",
+		})
+
+		assertToolError(t, res, "'command' parameter must be a non-empty string")
+		assertAuditRecord(t, h.audit, map[string]any{
+			"actor":           audit.ActorID("token-beta"),
+			"configured_host": "alpha-host",
+			"operation_class": "unclassified",
+			"decision":        "FAIL",
+			"reason":          "'command' parameter must be a non-empty string",
+			"agent_reason":    "check host availability",
+		})
+	})
+
+	t.Run("caller authorization comes before removed host", func(t *testing.T) {
+		h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+		handler := h.server.makeToolHandler("alpha-host")
+		if err := os.Remove(filepath.Join(h.server.configsDir, "alpha-host.json")); err != nil {
+			t.Fatalf("remove config: %v", err)
+		}
+		if err := h.server.syncConfigs(); err != nil {
+			t.Fatalf("resync configs: %v", err)
+		}
+		h.audit.Reset()
+		ctx := withAccessContext(context.Background(), "token-beta", "beta-host")
+
+		res := callHostTool(t, handler, ctx, map[string]any{
+			"command": "uptime",
+			"reason":  "check host availability",
+		})
+
+		assertToolError(t, res, `AEGIS BLOCKED - bearer token is not authorized for host "alpha-host"`)
+		assertAuditRecord(t, h.audit, map[string]any{
+			"actor":           audit.ActorID("token-beta"),
+			"configured_host": "alpha-host",
+			"operation_class": "unclassified",
+			"decision":        "FAIL",
+			"reason":          "bearer token is not authorized for this host",
+			"agent_reason":    "check host availability",
+		})
+	})
+}
