@@ -365,7 +365,7 @@ Risk: with `log_commands` on, anything the agent puts in a command argument can 
 "redaction_patterns": [
   "(?i)(password|passwd|passphrase|secret|token|api[_-]?key)[=:][[:space:]]*[^[:space:]]+",
   "(?i)bearer[[:space:]]+[^[:space:]]+",
-  "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+  "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
 ]
 ```
 

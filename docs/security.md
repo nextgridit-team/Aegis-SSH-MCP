@@ -171,7 +171,7 @@ This setting puts command arguments, which can contain passwords, tokens or othe
 "redaction_patterns": [
   "(?i)(password|passwd|passphrase|secret|token|api[_-]?key)[=:][[:space:]]*[^[:space:]]+",
   "(?i)bearer[[:space:]]+[^[:space:]]+",
-  "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+  "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
 ]
 ```
 

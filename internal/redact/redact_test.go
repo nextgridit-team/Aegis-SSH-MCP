@@ -27,6 +27,25 @@ func TestApplyReplacesMatches(t *testing.T) {
 	}
 }
 
+func TestRecommendedPrivateKeyPatternRedactsWholeBlock(t *testing.T) {
+	t.Parallel()
+
+	const pattern = `-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`
+	const body = "SYNTHETIC-KEY-BODY-8a2f"
+	input := "cat > key <<'EOF'\n-----BEGIN OPENSSH PRIVATE KEY-----\n" + body + "\n-----END OPENSSH PRIVATE KEY-----\nEOF"
+
+	got, err := Apply(input, []string{pattern})
+	if err != nil {
+		t.Fatalf("apply redaction: %v", err)
+	}
+	if strings.Contains(got, body) || strings.Contains(got, "BEGIN OPENSSH PRIVATE KEY") || strings.Contains(got, "END OPENSSH PRIVATE KEY") {
+		t.Fatalf("private key block was not fully redacted: %q", got)
+	}
+	if !strings.Contains(got, "[REDACTED]") || !strings.Contains(got, "EOF") {
+		t.Fatalf("unexpected redacted output: %q", got)
+	}
+}
+
 func TestApplyRejectsInvalidPattern(t *testing.T) {
 	t.Parallel()
 
