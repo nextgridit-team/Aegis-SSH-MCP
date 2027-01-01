@@ -74,10 +74,12 @@ type Entry struct {
 
 // Logger serialises audit entries as newline-delimited JSON to a writer
 // (default: os.Stderr).  All writes are serialised under a mutex so it is
-// safe to call Log from concurrent Goroutines.
+// safe to call Log from concurrent Goroutines.  An optional Forwarder
+// receives a copy of every record after the local line has been written.
 type Logger struct {
-	mu  sync.Mutex
-	out io.Writer
+	mu      sync.Mutex
+	out     io.Writer
+	forward *Forwarder
 }
 
 // New returns a Logger that writes to stderr.
@@ -101,24 +103,81 @@ func NewWithFile(path string) (*Logger, error) {
 	return &Logger{out: f}, nil
 }
 
-// Log stamps the entry with the current UTC time, marshals it to JSON and
-// writes it as a single line.  Marshal errors are surfaced inline rather
-// than swallowed.
-func (l *Logger) Log(e Entry) {
-	e.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
-
-	data, err := json.Marshal(e)
-	if err != nil {
-		l.mu.Lock()
-		fmt.Fprintf(l.out, `{"timestamp":%q,"error":"marshal failed: %v"}`+"\n",
-			e.Timestamp, err)
-		l.mu.Unlock()
+// AttachForwarder sends a copy of every audit record written through this
+// logger to f.  The local line is always written first and the forwarded
+// record carries the same JSON bytes.
+func (l *Logger) AttachForwarder(f *Forwarder) {
+	if f == nil {
 		return
 	}
+	f.setReporter(l.logLocal)
+	l.mu.Lock()
+	l.forward = f
+	l.mu.Unlock()
+	f.Start()
+}
+
+// Log stamps the entry with the current UTC time, marshals it to JSON and
+// writes it as a single line.  Marshal errors are surfaced inline rather
+// than swallowed.  When forwarding is attached, the local line is written
+// first and the same record is offered to the bounded forwarding queue.
+func (l *Logger) Log(e Entry) {
+	now := time.Now().UTC()
+	e.Timestamp = now.Format(time.RFC3339Nano)
+	line := encodeEntry(e)
 
 	l.mu.Lock()
-	fmt.Fprintln(l.out, string(data))
+	l.writeLineLocked(line)
+	forward := l.forward
 	l.mu.Unlock()
+
+	if forward == nil {
+		return
+	}
+	if !forward.enqueue(line, now, e.Decision) {
+		l.localDrop(e)
+	}
+}
+
+// encodeEntry marshals an audit entry to one JSON line.  A marshal failure is
+// written as its own JSON line so the error is never swallowed.
+func encodeEntry(e Entry) []byte {
+	data, err := json.Marshal(e)
+	if err != nil {
+		return []byte(fmt.Sprintf(`{"timestamp":%q,"error":"marshal failed: %v"}`,
+			e.Timestamp, err))
+	}
+	return data
+}
+
+// writeLineLocked writes one already-marshalled line.  The caller holds l.mu.
+func (l *Logger) writeLineLocked(line []byte) {
+	//nolint:revive // the local writer is the final sink; there is no separate error channel
+	fmt.Fprintln(l.out, string(line))
+}
+
+// logLocal writes a local-only record that is never forwarded, so forwarding
+// status and loss records cannot feed themselves back into the queue.
+func (l *Logger) logLocal(e Entry) {
+	e.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+	line := encodeEntry(e)
+	l.mu.Lock()
+	l.writeLineLocked(line)
+	l.mu.Unlock()
+}
+
+// localDrop records a record that did not reach the syslog receiver.  It is
+// local only and keeps the dropped record's correlation ID so the local log
+// can still be matched to the tool answer.
+func (l *Logger) localDrop(e Entry) {
+	l.logLocal(Entry{
+		Actor:          "aegis-system",
+		CorrelationID:  e.CorrelationID,
+		ConfiguredHost: e.ConfiguredHost,
+		OperationClass: "audit_forward_drop",
+		Decision:       "SYSTEM",
+		Reason:         Reason("audit record was not sent to the syslog receiver: forwarding queue is full"),
+	})
 }
 
 // System is a convenience wrapper for internal / watcher events.

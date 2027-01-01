@@ -197,6 +197,22 @@ By default the record deliberately omits the raw command, its arguments and the 
 
 Gateway lifecycle events such as configuration and rule reloads are recorded separately under the `aegis-system` actor.
 
+### Optional Copy to a Syslog Receiver
+
+A copy of every audit record can be sent to a syslog receiver (RFC 5424) over
+TLS. It is off by default and configured with optional environment variables
+(`AEGIS_AUDIT_SYSLOG_ADDR`, `AEGIS_AUDIT_SYSLOG_PLAIN`, `AEGIS_AUDIT_SYSLOG_CA_FILE`);
+an existing `.env` and existing host configs keep working unchanged. The local
+log stays the complete one and is written first; the copy carries the same JSON
+record after the same secret removal and redaction. The receiver certificate is
+always checked, plain TCP is allowed only to a receiver on the same machine,
+and there is no option to disable verification or store a receiver password or
+token. A slow or unavailable receiver never blocks a command: records wait in
+a bounded queue, dropped records are recorded in the local log, and the
+receiver gets the lost count when it is reachable again. There is no strict
+mode that refuses commands while the copy cannot be sent; the decision and the
+rsyslog example are in [docs/audit-forwarding.md](audit-forwarding.md).
+
 ### Optional Full Command Logging
 
 With the agent's reason recorded, an operator may also want the command itself to compare what the agent said with what it did. Set `"log_commands": true` in a host config to add the `command` field to that host's audit records; it is off by default and existing installations keep the log they have today. The field is recorded for allowed, refused, failed and cancelled commands alike, but command output is still never logged. For an allowed command it holds the normalized text sent to the host, for a refused command that parsed it holds the normalized text that was checked, and for a command that could not be parsed or was refused before parsing it holds the received text after cleaning. A dynamic profile also records the requested target host in `target_host` while the setting is on.
