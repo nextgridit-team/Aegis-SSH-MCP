@@ -70,6 +70,10 @@ type Entry struct {
 	// StealthMode is true when the Aegis filter returned a honeypot response
 	// instead of a real error.
 	StealthMode bool `json:"stealth_mode,omitempty"`
+	// Repeated is set on a summary record that counts refused calls written
+	// without an individual record, and holds how many refused calls the
+	// record stands for.  It is omitted on every other record.
+	Repeated int `json:"repeated,omitempty"`
 }
 
 // Logger serialises audit entries as newline-delimited JSON to a writer

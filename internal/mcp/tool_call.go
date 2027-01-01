@@ -149,7 +149,7 @@ func (call *toolCall) record(entry audit.Entry) {
 		entry.TargetHost = loggedTargetHost(call.targetHost, call.cfg)
 	}
 	entry.DurationMs = time.Since(call.start).Milliseconds()
-	call.server.logger.Log(entry)
+	call.server.refusals.Log(call.server.logger, entry)
 }
 
 // blockedOutcome is a plain refusal: one FAIL audit entry and an error answer.

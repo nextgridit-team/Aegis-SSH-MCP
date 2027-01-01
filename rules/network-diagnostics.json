@@ -25,11 +25,11 @@
     "^nslookup(\\s+.*)?$",
     "^host\\s+\\S+(\\s+.*)?$",
     "^ethtool\\s+((-i|-k|-S|-g|-c)\\s+)?[A-Za-z0-9_.:-]+$",
-    "^arp(\\s+.*)?$"
+    "^arp(?: (?:-[nvae]+|-[Ht] [A-Za-z0-9]+|-i [A-Za-z0-9][A-Za-z0-9_.:-]*))*(?: [A-Za-z0-9][A-Za-z0-9.-]*)?$"
   ],
   "blacklist_regex": [
     "^ip\\s+(addr|route|link|neigh)\\s+(add|del|delete|replace|flush|set|change|append|prepend)(\\s|$)",
-    "^arp\\s+-[a-z]*[sdf][a-z]*(\\s|$)",
+    "^arp( .*)? (-[A-Za-z]*[sdf][A-Za-z]*|--(?:del(?:e(?:t(?:e)?)?)?|se(?:t)?|f(?:i(?:l(?:e)?)?)?))( |=|$)",
     ";",
     "&&",
     "\\|\\|",
