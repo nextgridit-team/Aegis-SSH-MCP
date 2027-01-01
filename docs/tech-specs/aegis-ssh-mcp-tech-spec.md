@@ -266,6 +266,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- fuzz_seeds_test.go
 |   |   |-- fuzz_test.go
 |   |   |-- logs_readonly_find_test.go
+|   |   |-- network_diagnostics_arp_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
 |   |   |-- pipeline_fuzz_test.go
@@ -274,6 +275,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
 |   |   |-- service_profile_bounds_test.go
+|   |   |-- ss_profiles_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
 |   |   |-- executor.go
