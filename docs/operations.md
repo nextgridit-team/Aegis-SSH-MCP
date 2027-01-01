@@ -384,6 +384,11 @@ remove bind-mounted configs, keys or rules.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
   maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
+- **MCP tool answers**: every host tool answer now carries
+  `structuredContent.correlation_id` with the audit record's
+  `correlation_id`, and a client on a protocol version before `2025-06-18`
+  also gets a `[request id: <id>]` line at the end of the answer text. Clients
+  that do not know the field ignore it, so existing callers keep working.
 - **Audit schema**: request records now carry `correlation_id`, `actor`,
   `configured_host`, `operation_class`, `decision` and `duration_ms`, and no
   longer carry `command_requested` or `output_summary`. A record for a command

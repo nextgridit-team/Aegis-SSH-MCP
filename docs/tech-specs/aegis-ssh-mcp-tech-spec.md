@@ -18,7 +18,7 @@ Core flow:
 7. Validate the parsed command against the rule profile and the pipeline filter rules.
 8. Rebuild the argv into a shell-safe normalized command string.
 9. Execute that normalized command over a single SSH session only if validation passed.
-10. Return output and write an audit record.
+10. Return output with the call's correlation ID and write an audit record.
 
 ## Current Architecture
 
@@ -65,6 +65,14 @@ without inspecting the command. A check audit record carries `"check": true`
 with `decision` `PASS` when the command would be allowed or `FAIL` when it
 would be refused. An allowed check is not a permit: the command tool checks the
 command again in full before it runs.
+
+Every host tool answer carries the call's random 128-bit `correlation_id` in
+`structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
+to the audit record, for successful, refused and failed calls alike. A client
+on a protocol version before `2025-06-18` does not read structured content, so
+its answer text ends with one short `[request id: <32 hex>]` line. A disguised
+refusal (`stealth_mode`) carries the ID the same way a successful answer does.
+`aegis_status` writes no audit record and carries no request ID.
 
 Primary deployment transport:
 
@@ -193,16 +201,21 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
 |   |   |-- operation_class_test.go
+|   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
 |   |   |-- sse.go
 |   |   |-- sse_auth_test.go
+|   |   |-- sse_host_protection_test.go
 |   |   |-- sse_startup_test.go
 |   |   |-- sse_test.go
 |   |   |-- sse_transport_test.go
+|   |   |-- tool_annotations.go
 |   |   |-- tool_call.go
+|   |   |-- tool_call_answer.go
+|   |   |-- tool_call_answer_test.go
 |   |   |-- tool_call_check.go
 |   |   |-- tool_call_checks.go
 |   |   |-- tool_call_command.go
@@ -221,9 +234,12 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- engine_test.go
 |   |   |-- firewall_profiles_test.go
 |   |   |-- logs_readonly_find_test.go
+|   |   |-- pathguard.go
+|   |   |-- pathguard_test.go
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
+|   |   |-- service_profile_bounds_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
 |   |   |-- executor.go
@@ -373,18 +389,20 @@ Responsibilities:
 - parse rule JSON strictly, rejecting unknown fields and repeated field names
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists, rejecting empty pattern entries
+- refuse any command whose operands contain a parent-directory (`..`) path segment, for every profile, before the profile rules are checked; a value written after `=` is examined as well (see [docs/rules.md](../rules.md))
 - validate the first command's executable, arguments, and legacy full-command shapes
 - validate pipeline filter segments against the allowed filter list, options and operands
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
 
-1. executable blacklist
-2. arguments blacklist
-3. legacy full-command blacklist
-4. executable whitelist
-5. arguments whitelist
-6. legacy full-command whitelist
+1. parent-directory operand check (every profile)
+2. executable blacklist
+3. arguments blacklist
+4. legacy full-command blacklist
+5. executable whitelist
+6. arguments whitelist
+7. legacy full-command whitelist
 
 Operator note:
 
@@ -458,6 +476,10 @@ Key files:
   - hook registration for filtered `tools/list`
 - `tool_call.go`
   - per-call state, ordered check steps shared by the command and check tools, and the single audit record
+- `tool_call_answer.go`
+  - attach the call's correlation ID to every host tool answer in
+    `structuredContent`, plus one short text line for clients on a protocol
+    version before `2025-06-18`
 - `tool_call_checks.go`
   - caller, host, reason and target checks before parsing
 - `tool_call_check.go`

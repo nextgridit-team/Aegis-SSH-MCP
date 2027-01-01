@@ -70,6 +70,7 @@ func (a *AegisServer) makeHandler(alias string, mode toolMode) server.ToolHandle
 		call := a.newToolCall(ctx, req, alias, mode)
 		outcome := call.run()
 		call.record(outcome.entry)
+		attachRequestID(ctx, outcome.result, call.correlationID)
 		return outcome.result, nil
 	}
 }
