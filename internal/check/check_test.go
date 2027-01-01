@@ -394,6 +394,32 @@ func TestRunFiltersOneHost(t *testing.T) {
 	}
 }
 
+func TestRunFiltersValidHostByConfigFileName(t *testing.T) {
+	t.Parallel()
+
+	fixture := setupGoodHost(t, "web-16")
+	writeHostConfig(t, fixture.configsDir, hostConfigOptions{
+		alias: "webserver", hostIP: fixture.host, port: fixture.port, profile: "tight",
+		keyPath: fixture.keyPath, fingerprint: fixture.fingerprint, timeout: 3, apiKey: "synthetic-token-16",
+	})
+	from := filepath.Join(fixture.configsDir, "webserver.json")
+	to := filepath.Join(fixture.configsDir, "myhost.json")
+	if err := os.Rename(from, to); err != nil {
+		t.Fatalf("rename host config: %v", err)
+	}
+	for _, selection := range []string{"myhost", "webserver"} {
+		report, err := Run(t.Context(), Options{
+			ConfigsDir: fixture.configsDir, RulesDir: fixture.rulesDir, HostAlias: selection,
+		})
+		if err != nil {
+			t.Fatalf("run check with --host %q: %v", selection, err)
+		}
+		if len(report.Hosts) != 1 || report.Hosts[0].Alias != "webserver" {
+			t.Fatalf("filter by %q did not keep the valid host: %+v", selection, report.Hosts)
+		}
+	}
+}
+
 func TestRunReportsLooseRulesAndAcceptsTightProfile(t *testing.T) {
 	t.Parallel()
 

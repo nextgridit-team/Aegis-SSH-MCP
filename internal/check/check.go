@@ -173,18 +173,14 @@ func baseAlias(fileName string) string {
 
 // filterHostEntries keeps only the config matching alias.  Matching accepts
 // the configured alias or the config file name without its extension, so a
-// broken config can still be selected.
+// valid config and a broken one can both be selected by file name.
 func filterHostEntries(entries []HostEntry, alias string) ([]HostEntry, error) {
 	if alias == "" {
 		return entries, nil
 	}
 	filtered := make([]HostEntry, 0, 1)
 	for _, entry := range entries {
-		if entry.Cfg != nil && entry.Cfg.Alias == alias {
-			filtered = append(filtered, entry)
-			continue
-		}
-		if entry.Cfg == nil && (entry.Alias == alias || baseAlias(entry.File) == alias) {
+		if entry.Alias == alias || baseAlias(entry.File) == alias {
 			filtered = append(filtered, entry)
 		}
 	}
