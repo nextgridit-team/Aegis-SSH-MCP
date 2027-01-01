@@ -147,7 +147,7 @@ func TestRemovedHostDisappearsFromToolListAndClientsAreNotified(t *testing.T) {
 	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
 	session := openRecordingSession(t, h.server, "session-remove", "token-alpha", "alpha-host")
 
-	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_ssh_alpha-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_check_alpha-host,aegis_ssh_alpha-host,aegis_status" {
 		t.Fatalf("unexpected alpha tool list before removal: %q", got)
 	}
 
@@ -162,7 +162,7 @@ func TestRemovedHostDisappearsFromToolListAndClientsAreNotified(t *testing.T) {
 	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_status" {
 		t.Fatalf("removed host tool is still listed: %q", got)
 	}
-	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_ssh_beta-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_check_beta-host,aegis_ssh_beta-host,aegis_status" {
 		t.Fatalf("other host tool list changed after removal: %q", got)
 	}
 }
@@ -218,10 +218,10 @@ func TestChangedHostReplacesToolDescriptionAndArgumentsAndClientsAreNotified(t *
 		t.Fatalf("changed dynamic tool is missing the host argument: %+v", after.InputSchema)
 	}
 
-	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_ssh_beta-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_check_beta-host,aegis_ssh_beta-host,aegis_status" {
 		t.Fatalf("beta caller sees an unexpected tool list: %q", got)
 	}
-	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_ssh_alpha-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_check_alpha-host,aegis_ssh_alpha-host,aegis_status" {
 		t.Fatalf("alpha caller sees an unexpected tool list: %q", got)
 	}
 }
@@ -232,7 +232,7 @@ func TestAddedHostAppearsInToolListAndClientsAreNotified(t *testing.T) {
 	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
 	session := openRecordingSession(t, h.server, "session-add", "token-beta", "beta-host")
 
-	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_ssh_beta-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_check_beta-host,aegis_ssh_beta-host,aegis_status" {
 		t.Fatalf("unexpected beta tool list before adding a host: %q", got)
 	}
 
@@ -242,13 +242,13 @@ func TestAddedHostAppearsInToolListAndClientsAreNotified(t *testing.T) {
 	}
 	requireToolListChanged(t, session)
 
-	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_ssh_beta-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_check_beta-host,aegis_ssh_beta-host,aegis_status" {
 		t.Fatalf("existing caller sees the new host tool: %q", got)
 	}
-	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_ssh_alpha-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_check_alpha-host,aegis_ssh_alpha-host,aegis_status" {
 		t.Fatalf("alpha caller sees the new host tool: %q", got)
 	}
-	if got := visibleToolNames(t, h.server, "token-gamma", "gamma-host"); got != "aegis_ssh_gamma-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-gamma", "gamma-host"); got != "aegis_check_gamma-host,aegis_ssh_gamma-host,aegis_status" {
 		t.Fatalf("new host caller sees an unexpected tool list: %q", got)
 	}
 

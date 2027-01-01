@@ -24,3 +24,14 @@ func hostToolAnnotationOptions() []mcp.ToolOption {
 		mcp.WithOpenWorldHintAnnotation(true),
 	}
 }
+
+// checkToolAnnotationOptions marks a command check as a read-only inspection
+// that opens no SSH connection, resolves no name and changes nothing.
+func checkToolAnnotationOptions() []mcp.ToolOption {
+	return []mcp.ToolOption{
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
+		mcp.WithIdempotentHintAnnotation(true),
+		mcp.WithOpenWorldHintAnnotation(false),
+	}
+}

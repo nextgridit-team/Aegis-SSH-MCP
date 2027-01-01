@@ -176,6 +176,31 @@ func (a *AegisServer) toolDescription(cfg *config.HostConfig) string {
 	)
 }
 
+// checkToolDescription is the description of the per-host check tool.  It
+// states that the answer comes from the same parser and rule profile as a
+// real call, that nothing is opened or resolved, and that an allowed answer
+// is not a permit.
+func (a *AegisServer) checkToolDescription(cfg *config.HostConfig) string {
+	if cfg.ConfigType == config.ConfigTypeDynamic {
+		return fmt.Sprintf(
+			"[Aegis] Check whether a command would be allowed on a caller-provided SSH host using dynamic profile %q (%s@<host>:%d) and rule profile %q. The same parser and rule profile as a real call decide the answer, but no SSH connection is opened, no name is resolved and nothing runs. An allowed answer is not a permit: the command tool checks the command again in full before running it.",
+			cfg.Alias,
+			cfg.SSHUser,
+			cfg.SSHPort,
+			cfg.RuleProfile,
+		)
+	}
+
+	return fmt.Sprintf(
+		"[Aegis] Check whether a command would be allowed on host %q (%s@%s:%d) under rule profile %q. The same parser and rule profile as a real call decide the answer, but no SSH connection is opened, no name is resolved and nothing runs. An allowed answer is not a permit: the command tool checks the command again in full before running it.",
+		cfg.Alias,
+		cfg.SSHUser,
+		cfg.HostIP,
+		cfg.SSHPort,
+		cfg.RuleProfile,
+	)
+}
+
 // syncConfigs rescans the configs directory and applies any adds, updates,
 // or removals to the in-memory registry and the MCP tool list.
 func (a *AegisServer) syncConfigs() error {
@@ -360,6 +385,10 @@ func toolNameForAlias(alias string) string {
 	return "aegis_ssh_" + sanitizeAlias(alias)
 }
 
+func checkToolNameForAlias(alias string) string {
+	return "aegis_check_" + sanitizeAlias(alias)
+}
+
 func toolVisibleForContext(ctx context.Context, toolName string) bool {
 	if toolName == "aegis_status" {
 		return true
@@ -370,7 +399,7 @@ func toolVisibleForContext(ctx context.Context, toolName string) bool {
 		return true
 	}
 
-	return toolName == toolNameForAlias(access.Alias)
+	return toolName == toolNameForAlias(access.Alias) || toolName == checkToolNameForAlias(access.Alias)
 }
 
 // formatOutput assembles a human-readable result string from a command result.
