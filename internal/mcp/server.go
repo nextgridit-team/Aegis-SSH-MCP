@@ -50,16 +50,18 @@ type AegisServer struct {
 	configsDir string
 	rulesDir   string
 
-	mu            sync.RWMutex
-	configs       map[string]*config.HostConfig
-	apiKeyAliases map[string]string
-	pathAliases   map[string]string
-	sseServers    map[string]http.Handler
-	sessionAccess map[string]accessContext
-	httpSrv       *http.Server
-	sseCfg        *SSEConfig
-	stopCh        chan struct{}
-	stopOnce      sync.Once
+	mu                sync.RWMutex
+	configs           map[string]*config.HostConfig
+	apiKeyAliases     map[string]string
+	pathAliases       map[string]string
+	sseServers        map[string]http.Handler
+	streamableServers map[string]*streamableHostHandler
+	sessionAccess     map[string]accessContext
+	originPolicy      originPolicy
+	httpSrv           *http.Server
+	sseCfg            *SSEConfig
+	stopCh            chan struct{}
+	stopOnce          sync.Once
 }
 
 // NewAegisServer builds the full server stack and loads the initial config state.
@@ -89,21 +91,22 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	}
 
 	a := &AegisServer{
-		mcpSrv:        mcpSrv,
-		ruleEngine:    ruleEngine,
-		logger:        logger,
-		limits:        limit.NewGuard(nil),
-		refusals:      newRefusalRecorder(nil),
-		ruleRequests:  rulerequest.NewStore(),
-		watcher:       watcher,
-		configsDir:    configsDir,
-		rulesDir:      rulesDir,
-		configs:       make(map[string]*config.HostConfig),
-		apiKeyAliases: make(map[string]string),
-		pathAliases:   make(map[string]string),
-		sseServers:    make(map[string]http.Handler),
-		sessionAccess: make(map[string]accessContext),
-		stopCh:        make(chan struct{}),
+		mcpSrv:            mcpSrv,
+		ruleEngine:        ruleEngine,
+		logger:            logger,
+		limits:            limit.NewGuard(nil),
+		refusals:          newRefusalRecorder(nil),
+		ruleRequests:      rulerequest.NewStore(),
+		watcher:           watcher,
+		configsDir:        configsDir,
+		rulesDir:          rulesDir,
+		configs:           make(map[string]*config.HostConfig),
+		apiKeyAliases:     make(map[string]string),
+		pathAliases:       make(map[string]string),
+		sseServers:        make(map[string]http.Handler),
+		streamableServers: make(map[string]*streamableHostHandler),
+		sessionAccess:     make(map[string]accessContext),
+		stopCh:            make(chan struct{}),
 	}
 
 	hooks.AddAfterListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
@@ -121,6 +124,9 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	})
 
 	hooks.AddOnRegisterSession(func(ctx context.Context, session server.ClientSession) {
+		if !isSSESessionContext(ctx) {
+			return
+		}
 		access, ok := accessFromContext(ctx)
 		if !ok {
 			return
@@ -163,6 +169,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 func (a *AegisServer) Stop() {
 	a.stopOnce.Do(func() {
 		close(a.stopCh)
+		a.stopStreamableHandlers()
 		a.mu.RLock()
 		httpSrv := a.httpSrv
 		a.mu.RUnlock()
@@ -265,6 +272,7 @@ func (a *AegisServer) syncConfigs() error {
 	removed := a.applyConfigState(cfgs, apiKeyAliases, pathAliases)
 	a.mu.Unlock()
 
+	a.closeStreamableHosts(removed)
 	a.applyToolChanges(previous, cfgs, removed)
 	for _, alias := range removed {
 		a.ruleRequests.DropHost(alias)

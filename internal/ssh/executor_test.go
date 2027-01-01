@@ -147,6 +147,58 @@ func (s *fixtureServer) counters() (accepts, auths, execs int) {
 	return s.accepts, s.authAttempts, s.execCount
 }
 
+// executeOutcome is one ExecuteContext result carried back from its goroutine.
+type executeOutcome struct {
+	result *Result
+	err    error
+}
+
+// startExecuteContext runs ExecuteContext in the background and returns a
+// channel that carries its single outcome.
+func startExecuteContext(ctx context.Context, cfg *config.HostConfig, command string) <-chan executeOutcome {
+	done := make(chan executeOutcome, 1)
+	go func() {
+		result, err := ExecuteContext(ctx, cfg, command)
+		done <- executeOutcome{result: result, err: err}
+	}()
+	return done
+}
+
+// waitForObserved waits until cond reports the protocol step a cancellation
+// test guards, failing the test when the bound passes first.  A fixed
+// cancellation deadline can expire before the race-instrumented SSH handshake
+// finishes on a loaded host, so these tests wait for the step itself.
+func waitForObserved(t *testing.T, what string, bound time.Duration, cond func() bool) {
+	t.Helper()
+
+	deadline := time.Now().Add(bound)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out after %s waiting for %s", bound, what)
+}
+
+// awaitCancelledExecution waits for a background ExecuteContext to report the
+// cancellation and checks that it did so promptly.
+func awaitCancelledExecution(t *testing.T, done <-chan executeOutcome, cancelledAt time.Time, what string) {
+	t.Helper()
+
+	select {
+	case outcome := <-done:
+		if outcome.err == nil || !strings.Contains(outcome.err.Error(), "command cancelled") {
+			t.Fatalf("expected a cancellation error, got %v", outcome.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("ExecuteContext did not return after cancellation of %s", what)
+	}
+	if elapsed := time.Since(cancelledAt); elapsed > 2*time.Second {
+		t.Fatalf("cancellation did not interrupt %s promptly: %s", what, elapsed)
+	}
+}
+
 func (s *fixtureServer) serve() {
 	for {
 		conn, err := s.listener.Accept()
@@ -558,21 +610,19 @@ func TestExecuteContextCancelsRunningCommand(t *testing.T) {
 
 	cfg := fixedHostConfig(t, server.addr(), writeKeyFile(t, clientKey), gossh.FingerprintSHA256(hostKey.public))
 	cfg.MaxOutputBytes = config.DefaultMaxOutputBytes
+	cfg.TimeoutSeconds = 10
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	done := startExecuteContext(ctx, cfg, "uptime")
 
-	start := time.Now()
-	_, err := ExecuteContext(ctx, cfg, "uptime")
-	if err == nil {
-		t.Fatal("expected a cancellation error")
-	}
-	if !strings.Contains(err.Error(), "command cancelled") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("cancellation did not interrupt the command promptly: %s", elapsed)
-	}
+	waitForObserved(t, "the command to start", 5*time.Second, func() bool {
+		_, _, execs := server.counters()
+		return execs == 1
+	})
+	cancelledAt := time.Now()
+	cancel()
+	awaitCancelledExecution(t, done, cancelledAt, "the command")
 
 	_, _, execs := server.counters()
 	if execs != 1 {

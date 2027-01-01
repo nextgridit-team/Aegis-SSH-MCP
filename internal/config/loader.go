@@ -89,6 +89,13 @@ type HostConfig struct {
 	// It is off by default because command arguments can contain secrets.
 	LogCommands bool `json:"log_commands,omitempty"`
 
+	// SendRequestID offers the call's correlation ID to the server as the
+	// AEGIS_REQ environment variable through the SSH session's own env
+	// request.  It is off by default.  The command text is never changed
+	// for it, and the server must accept the variable (AcceptEnv AEGIS_REQ)
+	// for it to reach the command's environment.
+	SendRequestID bool `json:"send_request_id,omitempty"`
+
 	TimeoutSeconds int `json:"timeout_seconds"`
 
 	// CommandTimeoutSeconds bounds how long a single remote command may run
