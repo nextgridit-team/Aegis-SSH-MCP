@@ -196,6 +196,7 @@ func (a *AegisServer) syncConfigs() error {
 	a.mu.Unlock()
 
 	a.applyToolChanges(previous, cfgs, removed)
+	a.warnUnredactedCommandLogging(cfgs)
 	return nil
 }
 
@@ -306,6 +307,8 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 		a.mu.RUnlock()
 
 		agentReason := sanitizedAgentReason(rawAgentReason(req), cfg)
+		targetHost := requestedTargetHost(cfg, req)
+		commandText := ""
 
 		// logDecision stamps every request-scoped field that the handler knows
 		// up front.  Callers only supply the decision-specific fields, so no
@@ -317,12 +320,17 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			entry.OperationClass = audit.OperationClass(entry.OperationClass)
 			entry.Reason = audit.Reason(entry.Reason)
 			entry.AgentReason = agentReason
+			if cfg != nil && cfg.LogCommands {
+				entry.Command = loggedCommand(commandText, cfg)
+				entry.TargetHost = loggedTargetHost(targetHost, cfg)
+			}
 			entry.DurationMs = time.Since(start).Milliseconds()
 			a.logger.Log(entry)
 		}
 
 		rawCommand, _ := req.Params.Arguments["command"].(string)
 		rawCommand = strings.TrimSpace(rawCommand)
+		commandText = rawCommand
 		if rawCommand == "" {
 			logDecision(audit.Entry{
 				OperationClass: "unclassified",
@@ -382,6 +390,7 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			})
 			return mcp.NewToolResultError("AEGIS BLOCKED - " + err.Error()), nil
 		}
+		commandText = parsed.Normalized
 
 		operationClass := audit.OperationClass(parsed.Executable)
 		validation := a.ruleEngine.Validate(execCfg.RuleProfile, parsed)

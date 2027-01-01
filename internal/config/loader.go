@@ -71,6 +71,10 @@ type HostConfig struct {
 	// installations until they explicitly opt out for fixed-call clients.
 	RequireReason *bool `json:"require_reason,omitempty"`
 
+	// LogCommands adds the command text to each audit record for this host.
+	// It is off by default because command arguments can contain secrets.
+	LogCommands bool `json:"log_commands,omitempty"`
+
 	TimeoutSeconds int `json:"timeout_seconds"`
 
 	// CommandTimeoutSeconds bounds how long a single remote command may run
