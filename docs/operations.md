@@ -203,6 +203,51 @@ tokens are kept.
    # 401 without a bearer token (the SSE path /mcp/<alias>/sse returns 401 too)
    ```
 
+## Checking hosts and rule profiles
+
+After an installation or a change, one read-only command checks the configured
+hosts and points out rule profiles that are too loose. It changes no file,
+opens no new port and is not exposed to agents through MCP. Inside the
+published distroless image (which has no shell) invoke the binary directly:
+
+```bash
+docker exec aegis-ssh-mcp /usr/local/bin/aegis-ssh-mcp check
+docker exec aegis-ssh-mcp /usr/local/bin/aegis-ssh-mcp check --host web-01
+docker exec aegis-ssh-mcp /usr/local/bin/aegis-ssh-mcp check --json
+```
+
+From a source checkout use `go run . check` with the same options. `--host`
+limits the run to one configured host alias (or config file name), and `--json`
+writes the report as JSON on stdout for scripts.
+
+For each configured host (and each pinned target of a dynamic profile) it
+checks: settings valid, host name resolves, SSH port reachable, host key
+matches the pinned fingerprint, sign-in with the configured key or password
+works, and the rule profile is found and valid. It opens the connection,
+authenticates and closes it without opening a session or running any command.
+A changed or unknown host key is reported with the presented and pinned
+fingerprints and is never accepted or saved; no credential is sent after a
+mismatch. Each failed line says in plain words what is wrong and what to do.
+
+It also reports each rule profile in use with its loose-rule findings: the
+rule, the reason and a tighter example. The checks and the optional
+`lint_exceptions` entry are described in [docs/rules.md](rules.md#loose-rule-checks);
+the bundled profiles carry a recorded reason wherever one is accepted. At
+startup the gateway logs one short line with the number of loose-rule warnings
+and the command name; findings never stop it from starting.
+
+Every host has its own time limit (`timeout_seconds` from its config), hosts
+are checked at the same time with a limit of four, and an unreachable or slow
+host does not stop the others. Exit codes: `0` fine, `1` something to look at
+(the report lists it), `2` the check could not run (missing directory, bad
+option or invalid audit-log setting). Because the report names hosts,
+addresses and rule patterns, treat its output as internal documentation; it
+never contains bearer tokens, passwords, key material or private key paths.
+The check can run beside a running gateway without disturbing it, and each
+host it probes adds one audit record with actor `aegis-system`,
+`operation_class` `host_check`, `check` `true`, the host alias in
+`configured_host` and decision `PASS` or `FAIL`.
+
 ## Upgrade
 
 ### With the installer

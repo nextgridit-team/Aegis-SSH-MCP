@@ -241,6 +241,31 @@ A profile must include at least one non-empty whitelist array: `whitelist_regex`
 "allow_all_commands": true
 ```
 
+### `lint_exceptions`
+
+Optional.
+Records why a loose-rule finding is accepted in this profile (see
+[Loose-rule checks](#loose-rule-checks)). Each entry has a known `rule` name, a
+non-empty `reason`, and either `pattern` (one pattern) or `patterns` (a list).
+Every named pattern must exist in the profile, or be `allow_all_commands` when
+that setting is true, so an exception cannot go stale silently; an unknown rule
+name, a missing reason, a pattern not in the profile, or both `pattern` and
+`patterns` in one entry is refused when the file loads. Existing profiles
+without the field load unchanged.
+
+```json
+"lint_exceptions": [
+  {
+    "rule": "unrestricted-arguments",
+    "pattern": "^df(\\s+.*)?$",
+    "reason": "df only prints filesystem usage; options change the fields shown"
+  }
+]
+```
+
+The bundled profiles carry an entry with the reason for every finding they
+accept, so none of them reports a warning.
+
 ## Validation Order
 
 This is the exact order Aegis uses:
@@ -260,6 +285,51 @@ Important behavior:
 - A profile must contain at least one non-empty whitelist array unless it sets `allow_all_commands` to `true`.
 - Whitelist patterns must match the complete value, so they start with `^` and end with `$`. List the operands a command may take inside the pattern; do not stop a pattern after the command name.
 - Any command argument that contains a `..` path segment is refused for every profile before the profile rules are checked. This includes a value written after `=`. Use an absolute path without parent-directory segments instead.
+
+## Loose-rule checks
+
+`aegis-ssh-mcp check` reports, for every rule profile in use, rules that allow
+more than they probably should. The checks use the same rule loader as the
+gateway (a profile that fails to load is reported as invalid, not re-parsed),
+and a finding gives the rule, the reason and a tighter example. A finding is a
+warning: the gateway logs one short startup line with the count and the name of
+the command, and never refuses to start because of it.
+
+The checks are:
+
+1. `unrestricted-arguments` — a whitelist pattern leaves the argument tail
+   open (`(\s+.*)?$`, `\s.*$` or an unlimited repeated operand group), so
+   options and operands the author did not review also pass.
+   Tighter example: `^df(?: -h|-k|-T)?$`.
+2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
+   with `$`, so it matches part of the value and accepts trailing text or a
+   longer name. Tighter example: `^ls(?: -l)?$`.
+3. `catch-all-allow` — a whitelist pattern matches any command or executable,
+   or the profile sets `allow_all_commands`, so there is no allowlist boundary.
+   Tighter example: list the needed executables and command shapes instead of
+   `^.*$`.
+4. `open-path` — a whitelist pattern accepts an arbitrary path operand for a
+   program that reads or writes files, with no fixed absolute folder, so the
+   caller can name any file the SSH account can reach. Tighter example:
+   `^cat\s+/var/log/\S+$`.
+5. `program-launcher` — the executable allowlist includes a shell, interpreter,
+   runner, service manager, container or cluster tool that can start another
+   program from its arguments; the program it names runs with the same SSH
+   access. Tighter example: allow the specific program the host needs instead
+   of the launcher, and use one exact command pattern.
+6. `file-writer` — the executable allowlist includes a program that can write
+   or change files or host state (package managers, `tee`, `cp`, `mv`, `rm`,
+   `chmod`, `sed` and similar), so the profile can change the host rather than
+   only inspect it. Tighter example: keep write-capable programs in an ops
+   profile that names each subcommand, or use a read-only profile on a host
+   that only needs inspection.
+7. `sudo-open` — a whitelist pattern allows `sudo` without fixing the command
+   it runs, so any program can run with elevated rights. Tighter example:
+   `^sudo\s+/usr/bin/systemctl\s+restart\s+nginx\.service$`.
+
+Use `lint_exceptions` (see [Supported Fields](#lint_exceptions)) to accept a
+finding with a recorded reason in a custom profile. The bundled profiles carry
+their reasons there.
 
 ## Pattern Anchoring and Path Arguments
 

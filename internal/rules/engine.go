@@ -32,6 +32,11 @@ type Profile struct {
 	// intends to allow every command that does not match a blacklist pattern.
 	AllowAllCommands bool `json:"allow_all_commands"`
 
+	// LintExceptions records accepted loose-rule findings with the reason for
+	// each.  Each exception names a loose-rule identifier and a pattern that
+	// exists in this profile.
+	LintExceptions []LintException `json:"lint_exceptions,omitempty"`
+
 	compiledWhitelist           []*regexp.Regexp
 	compiledBlacklist           []*regexp.Regexp
 	compiledExecutableWhitelist []*regexp.Regexp
@@ -158,6 +163,9 @@ func loadProfile(path string) (*Profile, error) {
 			"rules file %s defines no whitelist patterns; add whitelist_regex, executable_whitelist_regex or arguments_whitelist_regex, or set allow_all_commands to true to allow every command that no blacklist matches",
 			path,
 		)
+	}
+	if err := validateLintExceptions(&p); err != nil {
+		return nil, fmt.Errorf("rules file %s: %w", path, err)
 	}
 
 	return &p, nil

@@ -33,5 +33,12 @@
     ">",
     "`",
     "\\$\\("
+  ],
+  "lint_exceptions": [
+    {
+      "rule": "program-launcher",
+      "pattern": "^find$",
+      "reason": "whitelist_regex allows find only under /var/log with -maxdepth and the listed read-only tests and -print actions; arguments_blacklist_regex refuses -exec, -execdir, -ok, -okdir, -delete and the file-writing actions."
+    }
   ]
 }
