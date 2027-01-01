@@ -246,7 +246,7 @@ Responsibilities:
 
 - parse host config JSON files strictly, rejecting unknown fields and repeated field names
 - validate required fields
-- validate and compile `redaction_patterns` regexes at load time
+- validate and compile `redaction_patterns` regexes at load time, requiring at least one pattern whenever `redaction_enabled` is true
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
 - default `require_reason` to true and allow an explicit false
@@ -258,7 +258,7 @@ Responsibilities:
 Important behavior:
 
 - invalid configs are skipped with a warning during scans
-- parse errors, unknown fields, repeated field names, invalid redaction patterns, duplicate aliases and broken host pinning fail the full scan so a failed reload keeps the previous state active
+- parse errors, unknown fields, repeated field names, invalid or missing redaction patterns, duplicate aliases and broken host pinning fail the full scan so a failed reload keeps the previous state active
 
 ### `internal/rules`
 
