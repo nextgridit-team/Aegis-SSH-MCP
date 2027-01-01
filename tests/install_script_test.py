@@ -573,7 +573,17 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.stdout.count(token), 1, "the token is shown once at the end")
         self.assertIn(f'"Authorization": "Bearer {token}"', result.stdout)
         self.assertIn(f"aegis_ssh_{config['alias']}", result.stdout)
-        self.assertIn('"command":"uptime"', result.stdout)
+        self.assertIn(
+            '"arguments":{"command":"uptime","reason":"Check that the host answers after installation"}',
+            result.stdout,
+        )
+        check_start = result.stdout.index('\'{"jsonrpc":"2.0","id":2')
+        check_end = result.stdout.index("'", check_start + 1)
+        check_call = json.loads(result.stdout[check_start + 1 : check_end])
+        self.assertEqual(
+            check_call["params"]["arguments"],
+            {"command": "uptime", "reason": "Check that the host answers after installation"},
+        )
         self.assertIn("docker compose run --rm -T --no-deps", result.stdout)
 
         calls = self.log_text()

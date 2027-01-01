@@ -1495,7 +1495,7 @@ print_host_finish() {
     printf '  }\n'
     printf '}\n\n'
     printf '3. Test the first host with this command:\n'
-    printf "cd %s && printf '%%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"aegis_ssh_%s\",\"arguments\":{\"command\":\"uptime\"}}}' | docker compose run --rm -T --no-deps -e AEGIS_TRANSPORT=stdio aegis-ssh-mcp\n\n" "$(shell_quote "$AEGIS_INSTALL_DIR")" "$finish_alias"
+    printf "cd %s && printf '%%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"aegis_ssh_%s\",\"arguments\":{\"command\":\"uptime\",\"reason\":\"Check that the host answers after installation\"}}}' | docker compose run --rm -T --no-deps -e AEGIS_TRANSPORT=stdio aegis-ssh-mcp\n\n" "$(shell_quote "$AEGIS_INSTALL_DIR")" "$finish_alias"
     printf 'Keep %s/keys and %s/configs private: they hold the private key and bearer tokens.\n' "$AEGIS_INSTALL_DIR" "$AEGIS_INSTALL_DIR"
     printf 'To add another host: run this command again with --add-host.\n'
     printf 'To update later: cd %s && docker compose pull && docker compose up -d\n' "$(shell_quote "$AEGIS_INSTALL_DIR")"
