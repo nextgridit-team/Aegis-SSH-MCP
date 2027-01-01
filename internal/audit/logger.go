@@ -67,6 +67,14 @@ type Entry struct {
 	// ExitCode is the remote command exit status for executed commands.
 	ExitCode   int   `json:"exit_code,omitempty"`
 	DurationMs int64 `json:"duration_ms"`
+
+	// RequestIDDelivery is present on a PASS record for a host config that
+	// sets send_request_id: "accepted" when the server accepted the
+	// AEGIS_REQ environment variable carrying the call's request ID, or
+	// "refused" when it did not.  It is omitted when the request ID was
+	// not sent.
+	RequestIDDelivery string `json:"request_id_delivery,omitempty"`
+
 	// StealthMode is true when the Aegis filter returned a honeypot response
 	// instead of a real error.
 	StealthMode bool `json:"stealth_mode,omitempty"`

@@ -37,6 +37,11 @@ type Result struct {
 	// configured max_output_bytes cap and was cut off at capture time.
 	StdoutTruncated bool
 	StderrTruncated bool
+
+	// RequestIDDelivery reports whether the server accepted the call's
+	// request ID as the AEGIS_REQ environment variable.  It is
+	// RequestIDNotSent when the host config does not send the request ID.
+	RequestIDDelivery RequestIDDelivery
 }
 
 // Execute opens a connection to the host described by cfg, runs command in a
@@ -111,6 +116,8 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 	}
 	defer session.Close()
 
+	delivery := offerRequestID(session, cfg, requestIDFrom(ctx))
+
 	limit := cfg.MaxOutputBytes
 	if limit <= 0 {
 		limit = config.DefaultMaxOutputBytes
@@ -180,11 +187,12 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 	}
 
 	return &Result{
-		Stdout:          stdout,
-		Stderr:          stderr,
-		ExitCode:        exitCode,
-		StdoutTruncated: stdoutBuf.truncated,
-		StderrTruncated: stderrBuf.truncated,
+		Stdout:            stdout,
+		Stderr:            stderr,
+		ExitCode:          exitCode,
+		StdoutTruncated:   stdoutBuf.truncated,
+		StderrTruncated:   stderrBuf.truncated,
+		RequestIDDelivery: delivery,
 	}, nil
 }
 

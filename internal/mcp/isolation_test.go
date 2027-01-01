@@ -39,12 +39,50 @@ type sshFixture struct {
 	auths    int
 	execs    int
 	commands []string
+
+	acceptEnv bool
+	envs      []fixtureEnv
+}
+
+// fixtureEnv is one SSH environment variable a client offered to the fixture.
+type fixtureEnv struct {
+	Name  string
+	Value string
 }
 
 func (f *sshFixture) executedCommands() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.commands...)
+}
+
+func (f *sshFixture) offeredEnv() []fixtureEnv {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fixtureEnv(nil), f.envs...)
+}
+
+// setAcceptEnv makes the fixture answer the SSH env request the way sshd does
+// with AcceptEnv AEGIS_REQ when accept is true, and refuse every variable
+// otherwise.
+func (f *sshFixture) setAcceptEnv(accept bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.acceptEnv = accept
+}
+
+// answerEnv records one offered variable and replies true only for AEGIS_REQ
+// when the fixture is configured to accept it.
+func (f *sshFixture) answerEnv(req *gossh.Request) error {
+	var env fixtureEnv
+	if err := gossh.Unmarshal(req.Payload, &env); err != nil {
+		env = fixtureEnv{}
+	}
+	f.mu.Lock()
+	f.envs = append(f.envs, env)
+	accept := f.acceptEnv && env.Name == "AEGIS_REQ"
+	f.mu.Unlock()
+	return req.Reply(accept, nil)
 }
 
 func newSSHFixture(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, output string, delay time.Duration) *sshFixture {
@@ -111,6 +149,12 @@ func (f *sshFixture) handle(conn net.Conn) {
 		go func() {
 			defer channel.Close()
 			for req := range requests {
+				if req.Type == "env" {
+					if err := f.answerEnv(req); err != nil {
+						return
+					}
+					continue
+				}
 				if req.Type != "exec" {
 					_ = req.Reply(false, nil)
 					continue
@@ -174,10 +218,11 @@ func (k fixtureKey) writeFile(t *testing.T, dir, name string) string {
 }
 
 type harnessOptions struct {
-	alphaOutput string
-	alphaLimit  int
-	alphaDelay  time.Duration
-	betaOutput  string
+	alphaOutput    string
+	alphaLimit     int
+	alphaDelay     time.Duration
+	alphaAcceptEnv bool
+	betaOutput     string
 }
 
 type isolationHarness struct {
@@ -211,6 +256,7 @@ func newIsolationHarness(t *testing.T, opts harnessOptions) *isolationHarness {
 	betaClientKey := newFixtureKey(t)
 
 	alpha := newSSHFixture(t, alphaHostKey.signer, alphaClientKey.public, opts.alphaOutput, opts.alphaDelay)
+	alpha.setAcceptEnv(opts.alphaAcceptEnv)
 	beta := newSSHFixture(t, betaHostKey.signer, betaClientKey.public, opts.betaOutput, 0)
 
 	writeFixtureConfig(t, configsDir, keysDir, alpha, alphaHostKey, alphaClientKey, "alpha-host", "token-alpha", opts.alphaLimit)

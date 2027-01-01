@@ -17,7 +17,7 @@ Core flow:
 6. Reject redirects, chaining, and command substitution.
 7. Validate the parsed command against the rule profile and the pipeline filter rules.
 8. Rebuild the argv into a shell-safe normalized command string.
-9. Execute that normalized command over a single SSH session only if validation passed.
+9. Execute that normalized command over a single SSH session only if validation passed, offering the call's correlation ID to the server as `AEGIS_REQ` first when the host config asks for it.
 10. Return output with the call's correlation ID and write an audit record.
 
 ## Current Architecture
@@ -73,6 +73,21 @@ on a protocol version before `2025-06-18` does not read structured content, so
 its answer text ends with one short `[request id: <32 hex>]` line. A disguised
 refusal (`stealth_mode`) carries the ID the same way a successful answer does.
 `aegis_status` writes no audit record and carries no request ID.
+
+A host config with `"send_request_id": true` (off by default) also offers that
+`correlation_id` to the server as the `AEGIS_REQ` environment variable, through
+the SSH protocol's own environment request before the command starts. The
+command text is never changed for it, the variable carries only the request ID,
+and the target host must allow it with `AcceptEnv AEGIS_REQ` in its
+`sshd_config`. When the server refuses the variable the command still runs and
+the audit record of the executed command carries
+`"request_id_delivery": "refused"`; when it accepts the variable the record
+carries `"request_id_delivery": "accepted"`. The field is omitted when the
+setting is off. The environment request is part of session setup, bounded by
+`timeout_seconds` and by caller cancellation. The check tool never connects and
+never sends the variable. The variable proves only that the request came
+through the gateway: a person with access to the server can set `AEGIS_REQ` as
+well, and the value carries neither the caller nor the agent's reason.
 
 Primary deployment transport:
 
@@ -377,6 +392,7 @@ Responsibilities:
 - apply default `timeout_seconds=30`
 - default `require_reason` to true and allow an explicit false
 - default `log_commands` to false and allow an explicit true
+- default `send_request_id` to false and allow an explicit true
 - apply default `command_timeout_seconds=30`
 - normalize and deduplicate `api_keys`
 - scan the `configs/` directory
@@ -425,6 +441,7 @@ Responsibilities:
 - enforce key file permission checks
 - require and verify the pinned host key fingerprint before authentication
 - execute one non-interactive SSH command
+- when the host config sets `send_request_id`, offer the call's request ID to the server as `AEGIS_REQ` through the SSH session's env request before the command starts, never changing the command text, and report whether the server accepted it
 - collect stdout, stderr, exit code
 - apply redaction before returning output
 
@@ -451,6 +468,10 @@ Responsibilities:
   `command` (normalized for parsed commands, cleaned received text otherwise)
   and the requested dynamic target host as `target_host`, one line, capped at
   2,000 characters; command output is still never stored
+- on the PASS record of an executed command for a host that enables
+  `send_request_id`, record `request_id_delivery` as `accepted` or `refused`
+  for what the server answered to the `AEGIS_REQ` env request; omit the field
+  when the request ID was not sent
 
 ### `internal/mcp`
 
@@ -494,7 +515,7 @@ Key files:
 - `tool_call_command.go`
   - command parsing, rule validation and the validated command type
 - `tool_call_execute.go`
-  - execution of the validated command and its answer
+  - execution of the validated command and its answer, carrying the call's correlation ID to the SSH layer for the optional `AEGIS_REQ` env request
 - `tool_annotations.go`
   - explicit MCP risk annotations for the status, host command and check tools
 - `sse.go`
@@ -520,6 +541,7 @@ Host config schema:
   "rule_profile": "readonly-safe",
   "require_reason": true,
   "log_commands": false,
+  "send_request_id": false,
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "max_output_bytes": 65536,
@@ -548,6 +570,7 @@ Dynamic profile schema:
   "rule_profile": "readonly-safe",
   "require_reason": true,
   "log_commands": false,
+  "send_request_id": false,
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "stealth_mode": false,
@@ -575,6 +598,7 @@ Notes:
 - `rule_profile` must match a profile in `rules/`
 - `require_reason` defaults to true; a missing or empty `reason` argument is refused before any connection, and `false` makes the argument optional for fixed-call clients
 - `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload
+- `send_request_id` defaults to false; setting it true offers the call's `correlation_id` to the server as the `AEGIS_REQ` environment variable through the SSH env request before the command starts, never changing the command text; the server must allow it with `AcceptEnv AEGIS_REQ`, the request is bounded by `timeout_seconds` and caller cancellation, and the PASS record of an executed command adds `request_id_delivery` (`accepted` or `refused`); it takes effect on reload
 - `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `api_keys` are normalized with trimming and de-duplication
@@ -711,6 +735,7 @@ Important implementation detail:
 - the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
 - Go fuzz targets cover `command.Parse`, the check of a parsed command against the bundled profiles, and the pipeline filters; pull requests run each for a fixed short time, and the nightly `Fuzz` workflow or a manual dispatch runs them longer
 - the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
+- `send_request_id` is off by default and sends only the call's random correlation ID as `AEGIS_REQ` through the SSH protocol's env request; the command text, the caller, the token and the agent reason never enter the environment, a value that is not a plain token is not offered, and a server refusal leaves the command running with `request_id_delivery: refused` in the audit record so a record never claims an acceptance the server did not give
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
