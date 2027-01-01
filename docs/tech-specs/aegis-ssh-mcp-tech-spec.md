@@ -27,6 +27,7 @@ Core flow:
 The server exposes:
 
 - one host tool per config file: `aegis_ssh_<alias>`
+- one check tool per config file: `aegis_check_<alias>`, which answers whether a command would be allowed on that host without opening an SSH connection, resolving a name or running anything
 - one status tool: `aegis_status`
 
 Config files can be fixed host configs or dynamic profile configs. Dynamic
@@ -39,6 +40,7 @@ Tool metadata is explicit and pinned by tests:
 - `initialize` echoes a requested `protocolVersion` when it is a known legacy revision (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`), answers `2025-11-25` for an unknown, newer or modern (`2026-07-28` or later) requested version, and answers `2025-03-26` when the request omits `protocolVersion`
 - every tool carries annotations
 - `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
+- check tools are marked read-only too: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`
 - `tools/list` sends each input schema with `required` present, empty for `aegis_status`
 
@@ -50,6 +52,19 @@ with no visible character, is refused before any connection is made. The
 sanitized reason is recorded in the audit record as `agent_reason`; it never
 affects validation and is never sent to the SSH host. A config reload rebuilds
 the tool definition, so a changed `require_reason` value shows in `tools/list`.
+The check tool takes the same arguments and applies the same reason rule.
+
+The check tool and the command tool share one ordered check chain, so the
+parser, the rule profile and the caller authorization are the same code in both.
+A check answers `AEGIS ALLOWED - ...` or the same `AEGIS BLOCKED - <reason>`
+refusal a real call gives, never listing the profile's patterns. It never opens
+an SSH connection, resolves a name or runs a command; a dynamic profile also
+refuses an unpinned target with the same reason a real call gives before
+connecting. On a host with `stealth_mode` enabled the check is refused itself
+without inspecting the command. A check audit record carries `"check": true`
+with `decision` `PASS` when the command would be allowed or `FAIL` when it
+would be refused. An allowed check is not a permit: the command tool checks the
+command again in full before it runs.
 
 Primary deployment transport:
 
@@ -173,6 +188,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- access.go
 |   |   |-- access_test.go
 |   |   |-- audit_reason_test.go
+|   |   |-- check_tool_test.go
 |   |   |-- isolation_test.go
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
@@ -187,6 +203,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- sse_test.go
 |   |   |-- sse_transport_test.go
 |   |   |-- tool_call.go
+|   |   |-- tool_call_check.go
 |   |   |-- tool_call_checks.go
 |   |   |-- tool_call_command.go
 |   |   |-- tool_call_execute.go
@@ -440,15 +457,17 @@ Key files:
   - status tool
   - hook registration for filtered `tools/list`
 - `tool_call.go`
-  - per-call state, ordered check steps and the single audit record
+  - per-call state, ordered check steps shared by the command and check tools, and the single audit record
 - `tool_call_checks.go`
   - caller, host, reason and target checks before parsing
+- `tool_call_check.go`
+  - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
 - `tool_call_command.go`
   - command parsing, rule validation and the validated command type
 - `tool_call_execute.go`
   - execution of the validated command and its answer
 - `tool_annotations.go`
-  - explicit MCP risk annotations for the status and host command tools
+  - explicit MCP risk annotations for the status, host command and check tools
 - `sse.go`
   - HTTPS listener setup
   - per-host endpoint routing

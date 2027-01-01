@@ -96,6 +96,16 @@ For a piped command, the profile patterns are matched against the first command 
 
 If whitelists are configured, the command **must match** at least one pattern to proceed. If the command matches any blacklist pattern, it is **blocked immediately**.
 
+### Checking a command without running it
+
+Each host config also exposes a check tool named `aegis_check_<alias>`. A check answers whether a command would be allowed on that host without opening an SSH connection, resolving a host name or running anything. It runs the same parser, the same rule profile and the same ordered checks as a real call, in the same code, and shares its caller authorization, reason requirement and target handling.
+
+The answer is `AEGIS ALLOWED - ...` when every check would accept the command, or the same `AEGIS BLOCKED - <reason>` refusal a real call gives. A check never lists the patterns of the rule profile. A dynamic profile also refuses a target that is not listed in `pinned_hosts`, with the same reason a real call gives before connecting, and the check never resolves the target name.
+
+When `stealth_mode` is enabled for a host, the check itself is refused (`AEGIS BLOCKED - command checks are not available for this host`) without inspecting the command, so a check reveals nothing that a real call hides behind its fake response.
+
+A check is recorded as an audit entry marked with `check: true`; its `decision` is `PASS` when the command would be allowed and `FAIL` when it would be refused. An allowed check is neither a promise nor a permit: the command tool checks the command again in full before it runs.
+
 ---
 
 ## 3. Hardened Distroless ("Scratch") Environment
@@ -157,6 +167,7 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `command` — present only when the host sets `"log_commands": true`; the normalized command text that was checked or sent, or the cleaned received text when it could not be parsed
 - `target_host` — present only for a dynamic profile with `"log_commands": true`; the requested target host
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
+- `check` — `true` on a record for a command check from `aegis_check_<alias>`; omitted on records for real command calls. A check record has `decision` `PASS` when the command would be allowed and `FAIL` when it would be refused
 - `duration_ms`, and `exit_code` when a command exited non-zero
 
 By default the record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
