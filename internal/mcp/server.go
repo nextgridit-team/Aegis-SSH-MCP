@@ -18,6 +18,7 @@ import (
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
 	"aegis-ssh-mcp/internal/limit"
+	"aegis-ssh-mcp/internal/rulerequest"
 	"aegis-ssh-mcp/internal/rules"
 	sshexec "aegis-ssh-mcp/internal/ssh"
 	"aegis-ssh-mcp/internal/version"
@@ -39,6 +40,11 @@ type AegisServer struct {
 	// caller can add for one host.  It is created with the server and kept
 	// across config reloads.
 	refusals *refusalRecorder
+
+	// ruleRequests keeps the bounded pending rule request list per host.  It
+	// is created with the server and kept across config reloads; a removed
+	// host's pending requests are dropped.
+	ruleRequests *rulerequest.Store
 
 	watcher    *fsnotify.Watcher
 	configsDir string
@@ -90,6 +96,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		logger:            logger,
 		limits:            limit.NewGuard(nil),
 		refusals:          newRefusalRecorder(nil),
+		ruleRequests:      rulerequest.NewStore(),
 		watcher:           watcher,
 		configsDir:        configsDir,
 		rulesDir:          rulesDir,
@@ -222,6 +229,31 @@ func (a *AegisServer) checkToolDescription(cfg *config.HostConfig) string {
 	)
 }
 
+// requestToolDescription is the description of the per-host rule request
+// tool.  It states that only a refusal from matching no allow-list entry can
+// be requested, that the gateway derives the proposed rule, that the answer
+// carries only a request ID, and that nothing is opened or run.
+func (a *AegisServer) requestToolDescription(cfg *config.HostConfig) string {
+	if cfg.ConfigType == config.ConfigTypeDynamic {
+		return fmt.Sprintf(
+			"[Aegis] File a rule request on a caller-provided SSH host using dynamic profile %q (%s@<host>:%d) and rule profile %q for a command refused because it matches no allow-list entry. The gateway derives the proposed rule from the command; the agent supplies no rule. The answer names only the request ID. No SSH connection is opened, no name is resolved and nothing runs.",
+			cfg.Alias,
+			cfg.SSHUser,
+			cfg.SSHPort,
+			cfg.RuleProfile,
+		)
+	}
+
+	return fmt.Sprintf(
+		"[Aegis] File a rule request on host %q (%s@%s:%d) under rule profile %q for a command refused because it matches no allow-list entry. The gateway derives the proposed rule from the command; the agent supplies no rule. The answer names only the request ID. No SSH connection is opened, no name is resolved and nothing runs.",
+		cfg.Alias,
+		cfg.SSHUser,
+		cfg.HostIP,
+		cfg.SSHPort,
+		cfg.RuleProfile,
+	)
+}
+
 // syncConfigs rescans the configs directory and applies any adds, updates,
 // or removals to the in-memory registry and the MCP tool list.
 func (a *AegisServer) syncConfigs() error {
@@ -242,6 +274,9 @@ func (a *AegisServer) syncConfigs() error {
 
 	a.closeStreamableHosts(removed)
 	a.applyToolChanges(previous, cfgs, removed)
+	for _, alias := range removed {
+		a.ruleRequests.DropHost(alias)
+	}
 	a.warnUnredactedCommandLogging(cfgs)
 	return nil
 }
@@ -411,6 +446,10 @@ func checkToolNameForAlias(alias string) string {
 	return "aegis_check_" + sanitizeAlias(alias)
 }
 
+func requestToolNameForAlias(alias string) string {
+	return "aegis_request_" + sanitizeAlias(alias)
+}
+
 func toolVisibleForContext(ctx context.Context, toolName string) bool {
 	if toolName == "aegis_status" {
 		return true
@@ -421,7 +460,9 @@ func toolVisibleForContext(ctx context.Context, toolName string) bool {
 		return true
 	}
 
-	return toolName == toolNameForAlias(access.Alias) || toolName == checkToolNameForAlias(access.Alias)
+	return toolName == toolNameForAlias(access.Alias) ||
+		toolName == checkToolNameForAlias(access.Alias) ||
+		toolName == requestToolNameForAlias(access.Alias)
 }
 
 // formatOutput assembles a human-readable result string from a command result.

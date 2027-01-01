@@ -28,6 +28,7 @@ The server exposes:
 
 - one host tool per config file: `aegis_ssh_<alias>`
 - one check tool per config file: `aegis_check_<alias>`, which answers whether a command would be allowed on that host without opening an SSH connection, resolving a name or running anything
+- one rule request tool per config file: `aegis_request_<alias>`, which files a pending rule request for a command refused because it matches no allow-list entry; a host with `stealth_mode` enabled does not get this tool
 - one status tool: `aegis_status`
 
 Config files can be fixed host configs or dynamic profile configs. Dynamic
@@ -41,6 +42,7 @@ Tool metadata is explicit and pinned by tests:
 - every tool carries annotations
 - `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - check tools are marked read-only too: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
+- rule request tools are marked `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`
 - `tools/list` sends each input schema with `required` present, empty for `aegis_status`
 
@@ -54,9 +56,9 @@ affects validation and is never sent to the SSH host. A config reload rebuilds
 the tool definition, so a changed `require_reason` value shows in `tools/list`.
 The check tool takes the same arguments and applies the same reason rule.
 
-The check tool and the command tool share one ordered check chain, so the
-parser, the rule profile, the command limits and the caller authorization are
-the same code in both.
+The check tool, the rule request tool and the command tool share one ordered
+check chain, so the parser, the rule profile, the command limits and the
+caller authorization are the same code in all three.
 A check answers `AEGIS ALLOWED - ...` or the same `AEGIS BLOCKED - <reason>`
 refusal a real call gives, never listing the profile's patterns. It never opens
 an SSH connection, resolves a name or runs a command; a dynamic profile also
@@ -67,6 +69,46 @@ with `decision` `PASS` when the command would be allowed or `FAIL` when it
 would be refused. An allowed check is not a permit: the command tool checks the
 command again in full before it runs.
 
+The rule request tool shares the same check chain and runs no SSH connection,
+resolves no name and executes nothing. Only a refusal that comes solely from
+matching no allow-list entry files a request: the rule engine marks such a
+result with `AllowListMiss`; a blacklist match, the parent-directory operand
+check, a pipeline filter refusal, an unknown profile, a piped command or a
+command that did not parse or is already allowed files nothing and gets a
+refusal answer. A piped command is refused with
+`AEGIS BLOCKED - piped commands cannot be requested; request the first command by itself`,
+because a full-command whitelist matches only the first pipeline segment while
+the derived rule is one anchored pattern, so approving a rule for a piped
+command would admit more than the requested command; the first command by
+itself can still be requested. A dynamic profile also requires the
+caller-named target host to have a pinned host key: a request naming an
+unpinned target is refused with the same local map lookup the check tool uses,
+before the command is parsed, and files nothing. The gateway derives the rule
+itself with `rules.DerivedRequestRule`: the executable and literal arguments of
+the single parsed command, every regular-expression character quoted with
+`regexp.QuoteMeta`, anchored at both ends (`^...$`), so the pattern admits only
+that command. The normalized command text that is stored is bounded at 1000
+characters; a longer command is refused. The request is stored in
+`internal/rulerequest` in a bounded per-host pending list: at most 64 pending
+requests per host; the same normalized command for the same target host
+returns the existing request ID and adds no entry (a different caller-named
+target host of a dynamic profile is a separate request); over the bound the
+call is refused and nothing is stored; a removed host's pending requests are
+dropped. A rule request call counts toward the host's command limits like a
+real call: it spends the caller's `max_commands_per_minute` budget and is
+subject to `max_concurrent_commands`, holding a running place only while the
+request call runs. The answer names only the request ID
+(`AEGIS REQUEST FILED - request id: <id>`), never a pattern, neighbour or
+anything about the deciding person. A host with `stealth_mode` enabled does not
+get the tool and a direct call is refused without inspecting the command. A
+filed request writes an audit record with `rule_request: true`, `request_id`,
+`requested_command`, `derived_rule` and, for a dynamic profile, `target_host`
+with the caller-named target host whether or not `log_commands` is enabled
+(redacted with the host's patterns when redaction is on), and is always
+written in full. Approval authority stays with the gateway operator; the flow
+adds no notification channel and no network surface, and profile evolution
+under human supervision is part of the product's scope.
+
 Refused calls, including refused checks, are recorded individually up to a
 small budget per caller actor and configured host alias in each one-minute
 window (10 records). Further refused calls for that pair in the window are
@@ -76,8 +118,8 @@ when the count held back reaches 1, 2, 4, 8 and so on, with `decision` `FAIL`,
 individual record`, `repeated` holding the counted refused calls, `check: true`
 for counted refused checks, and no `correlation_id`. A window end or server
 stop writes the count still held back as one summary record. Records for
-`PASS`, `ERROR`, `CANCELLED` and gateway lifecycle events are written in full
-as before.
+`PASS`, `ERROR`, `CANCELLED`, filed rule requests (identified by `request_id`)
+and gateway lifecycle events are written in full as before.
 
 Every host tool answer carries the call's random 128-bit `correlation_id` in
 `structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
@@ -317,6 +359,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
+|   |   |-- rule_request_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
 |   |   |-- sse.go
@@ -339,12 +382,16 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- tool_call_execute.go
 |   |   |-- tool_call_handler_test.go
 |   |   |-- tool_call_limits.go
+|   |   |-- tool_call_request.go
 |   |   |-- tool_registry.go
 |   |   |-- tool_registry_test.go
 |   |   `-- transport_lifecycle_test.go
 |   |-- redact
 |   |   |-- redact.go
 |   |   `-- redact_test.go
+|   |-- rulerequest
+|   |   |-- store.go
+|   |   `-- store_test.go
 |   |-- rules
 |   |   |-- bundled_profiles_test.go
 |   |   |-- docker_profile_test.go
@@ -362,6 +409,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
+|   |   |-- requestrule.go
+|   |   |-- requestrule_test.go
 |   |   |-- service_profile_bounds_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
@@ -552,8 +601,9 @@ Responsibilities:
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists, rejecting empty pattern entries
 - refuse any command whose operands contain a parent-directory (`..`) path segment, for every profile, before the profile rules are checked; a value written after `=` is examined as well (see [docs/rules.md](../rules.md))
-- validate the first command's executable, arguments, and legacy full-command shapes
+- validate the first command's executable, arguments, and legacy full-command shapes, marking a whitelist-only refusal with `AllowListMiss`
 - validate pipeline filter segments against the allowed filter list, options and operands
+- derive the anchored rule request pattern from a single-segment command with `DerivedRequestRule`, refusing a piped command and bounding the normalized command text
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
@@ -570,6 +620,17 @@ Operator note:
 
 - the practical authoring guide for custom rule files lives in [docs/rules.md](../rules.md)
 - bundled starter profiles now include Debian, Ubuntu, RHEL, Docker, Kubernetes, Proxmox VE, logging, and network-focused examples
+
+### `internal/rulerequest`
+
+Responsibilities:
+
+- keep the bounded in-memory pending rule request list per configured host
+- store the caller-named target host of a dynamic profile with the request
+- assign a random 128-bit hex request ID for each new request
+- return the existing request for a repeated normalized command and target host without adding an entry
+- refuse a new request when a host holds 64 pending requests (`ErrPendingListFull`) or the target host, command or rule text exceeds 4096 characters (`ErrTextTooLong`), storing nothing on any error
+- drop a host's pending requests when the host is removed from the configuration
 
 ### `internal/ssh`
 
@@ -607,6 +668,10 @@ Responsibilities:
   `command` (normalized for parsed commands, cleaned received text otherwise)
   and the requested dynamic target host as `target_host`, one line, capped at
   2,000 characters; command output is still never stored
+- on a filed rule request record `rule_request`, the random `request_id`, the
+  normalized `requested_command` and the anchored `derived_rule`, with the
+  command and rule bounded and redacted by the host's patterns, and `target_host`
+  for a dynamic profile whether or not `log_commands` is enabled
 - on the PASS record of an executed command for a host that enables
   `send_request_id`, record `request_id_delivery` as `accepted` or `refused`
   for what the server answered to the `AEGIS_REQ` env request; omit the field
@@ -622,7 +687,7 @@ Responsibilities:
 Responsibilities:
 
 - create the MCP server
-- register host tools
+- register host tools, check tools and rule request tools (request tools only for hosts without `stealth_mode`)
 - expose `aegis_status`
 - watch config and rule directories
 - enforce one-host-per-endpoint behavior for SSE and Streamable HTTP sessions
@@ -648,6 +713,7 @@ Key files:
   - untrusted reason extraction, normalization and host redaction
 - `log_command.go`
   - optional redacted command and target-host preparation
+  - target-host preparation for filed rule request records of dynamic profiles
   - warnings for hosts logging commands without redaction patterns
 - `server.go`
   - tool registration
@@ -655,7 +721,11 @@ Key files:
   - status tool
   - hook registration for filtered `tools/list`
 - `tool_call.go`
-  - per-call state, ordered check steps shared by the command and check tools, and the single audit record
+  - per-call state, ordered check steps shared by the command, check and request tools, and the single audit record
+- `tool_call_request.go`
+  - rule request handling: stealth refusal, allow-list-only gate, piped-command
+    and unpinned-target refusals, gateway-derived rule, pending store call,
+    request-ID-only answer and request audit fields
 - `tool_call_answer.go`
   - attach the call's correlation ID to every host tool answer in
     `structuredContent`, plus one short text line for clients on a protocol
@@ -665,14 +735,14 @@ Key files:
 - `tool_call_checks.go`
   - caller, host, reason and target checks before parsing
 - `tool_call_command.go`
-  - command parsing, rule validation and the validated command type
+  - command parsing, rule validation, the validated command type and the request-mode branch
 - `tool_call_execute.go`
   - execution of the validated command and its answer, carrying the call's correlation ID to the SSH layer for the optional `AEGIS_REQ` env request
 - `tool_call_limits.go`
   - per-minute and concurrent command limits per host and caller key
   - refusal text naming the limit and the wait, and release of the running place
 - `tool_annotations.go`
-  - explicit MCP risk annotations for the status, host command and check tools
+  - explicit MCP risk annotations for the status, host command, check and rule request tools
 - `sse.go`
   - HTTPS listener setup and shared HTTP timeouts
   - per-host endpoint routing for SSE and Streamable HTTP
@@ -764,12 +834,12 @@ Notes:
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
 - `require_reason` defaults to true; a missing or empty `reason` argument is refused before any connection, and `false` makes the argument optional for fixed-call clients
-- `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload
+- `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload; a filed rule request record from a dynamic profile always carries `target_host` whether or not the setting is on
 - `send_request_id` defaults to false; setting it true offers the call's `correlation_id` to the server as the `AEGIS_REQ` environment variable through the SSH env request before the command starts, never changing the command text; the server must allow it with `AcceptEnv AEGIS_REQ`, the request is bounded by `timeout_seconds` and caller cancellation, and the PASS record of an executed command adds `request_id_delivery` (`accepted` or `refused`); it takes effect on reload
 - `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `max_commands_per_minute` (default `30`) bounds the attempts one caller key may send for the host in a rolling minute, refused commands included; `max_concurrent_commands` (default `4`) bounds the commands one caller key may run for the host at the same time; negative values are refused
-- the command limits are counted per host alias and caller key, keep their state across a config reload, refuse an attempt over a limit at once with the limit name and the wait, and create no state for an unauthorized caller or an unknown host; a dynamic profile counts per profile and caller key, not per target host
+- the command limits are counted per host alias and caller key, keep their state across a config reload, refuse an attempt over a limit at once with the limit name and the wait, and create no state for an unauthorized caller or an unknown host; a dynamic profile counts per profile and caller key, not per target host; a check call and a rule request call count toward the same limits, each holding a running place only while that call runs
 - a running command returns its place on every exit path: an answer, an execution error, a cancellation and `command_timeout_seconds`
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
@@ -920,7 +990,7 @@ Important implementation detail:
 - HTTP transport requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
-- each host config bounds commands per caller key: `max_commands_per_minute` (default 30) counts attempts in a rolling minute and refused commands count, and `max_concurrent_commands` (default 4) counts running commands; an attempt over a limit is refused at once with the limit name and the wait, which the audit record repeats, and the limit state is created only after the caller and host checks so unknown tokens and removed hosts cannot grow it
+- each host config bounds commands per caller key: `max_commands_per_minute` (default 30) counts attempts in a rolling minute and refused commands count, and `max_concurrent_commands` (default 4) counts running commands; check calls and rule request calls count toward the same limits, holding a running place only while that call runs; an attempt over a limit is refused at once with the limit name and the wait, which the audit record repeats, and the limit state is created only after the caller and host checks so unknown tokens and removed hosts cannot grow it
 - TLS is required for the recommended deployment model
 
 ## Validation Performed In This Session

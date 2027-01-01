@@ -121,7 +121,7 @@ func TestToolsListMetadataIsPinned(t *testing.T) {
 	result := responseResult(t, response)
 
 	tools := toolsByName(t, result)
-	wantNames := []string{"aegis_check_alpha-host", "aegis_ssh_alpha-host", "aegis_status"}
+	wantNames := []string{"aegis_check_alpha-host", "aegis_request_alpha-host", "aegis_ssh_alpha-host", "aegis_status"}
 	gotNames := make([]string, 0, len(tools))
 	for name := range tools {
 		gotNames = append(gotNames, name)

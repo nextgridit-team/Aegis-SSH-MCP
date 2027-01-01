@@ -405,8 +405,12 @@ the strict-mode decision and an rsyslog example.
   check tool `aegis_check_<alias>` are marked read-only (`readOnlyHint: true`,
   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`);
   host command tools are marked `readOnlyHint: false`, `destructiveHint: true`,
-  `idempotentHint: false`, `openWorldHint: true`. Clients that compare raw tool
-  metadata should expect those fields.
+  `idempotentHint: false`, `openWorldHint: true`; each host's rule request tool
+  `aegis_request_<alias>` (offered only when the host does not enable
+  `stealth_mode`) is marked `readOnlyHint: false`, `destructiveHint: false`,
+  `idempotentHint: true`, `openWorldHint: false`. Each non-stealth host config
+  now exposes this additional tool; existing callers keep working. Clients that
+  compare raw tool metadata should expect those fields.
 - **Legacy SSE message responses**: POSTs to the host-scoped message endpoint return
   `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
   SSE `message` event on the open stream. Clients must read responses from the
@@ -432,10 +436,11 @@ the strict-mode decision and an rsyslog example.
   host file loads unchanged and takes the defaults. What changes on update is
   that a caller sending more than 30 commands a minute, or running more than 4
   commands at the same time, for one host is refused until the minute window or
-  the running command frees. The refusal names the limit and the wait, and is
-  recorded in the audit log. Raise the two settings in that host's file for
-  automation that legitimately sends more; the change applies on reload without
-  a restart.
+  the running command frees. A check call and a rule request call count toward
+  the same limits as a command call, holding a running place only while that
+  call runs. The refusal names the limit and the wait, and is recorded in the
+  audit log. Raise the two settings in that host's file for automation that
+  legitimately sends more; the change applies on reload without a restart.
 - **MCP tool answers**: every host tool answer now carries
   `structuredContent.correlation_id` with the audit record's
   `correlation_id`, and a client on a protocol version before `2025-06-18`
@@ -451,10 +456,15 @@ the strict-mode decision and an rsyslog example.
   the field. Refused calls are now recorded individually up to a small budget
   per caller and configured host in each one-minute window; further refused
   calls in that window are counted into summary records carrying `repeated`
-  and no `correlation_id`, with the reason `refused calls counted without an
-  individual record`. Parsers that count refused calls should add the
-  `repeated` value of a summary record and accept a record without
-  `correlation_id`. Update log parsers before upgrading a deployment that
+  and no `correlation_id`, with the reason
+  `refused calls counted without an individual record`. Parsers that count
+  refused calls should add the `repeated` value of a summary record and accept
+  a record without `correlation_id`. Rule request records (from
+  `aegis_request_<alias>`) add optional fields `rule_request`, `request_id`,
+  `requested_command` and `derived_rule`, and are always written in full; a
+  filed rule request record from a dynamic profile also carries `target_host`
+  whether or not `log_commands` is enabled. They do not affect parsers that
+  ignore unknown fields. Update log parsers before upgrading a deployment that
   reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a

@@ -60,6 +60,20 @@ command tool checks the command again in full before it runs. On a host with
 a real call hides. See
 [docs/security.md](security.md#checking-a-command-without-running-it).
 
+## Can an agent ask for a rule when a command is refused by the allow list?
+
+Yes. Each host config also exposes a per-host request tool named
+`aegis_request_<alias>`. Only a command refused because it matches no
+allow-list entry can be requested; a blacklist match, a parent-directory
+refusal, a pipeline refusal, a piped command or an unparsed command files no
+request. The gateway derives the anchored rule itself and stores one request
+with a random request ID in a bounded per-host pending list, and the answer
+names only that request ID. A rule request call counts toward the host's
+command limits like a real call. On a host with `stealth_mode` enabled the
+request tool is not offered at all. See
+[docs/security.md](security.md#requesting-a-rule-for-a-refused-command) and
+[docs/rules.md](rules.md#requesting-a-rule-for-a-refused-command).
+
 ## Are commands sandboxed?
 
 Not in the OS-level sandbox sense.
@@ -108,6 +122,7 @@ The audit record includes:
 - agent reason (the caller's explanation, cleaned to one line)
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
 - `check` (`true` on a record for a command check from `aegis_check_<alias>`; omitted for real command calls)
+- `rule_request`, `request_id`, `requested_command` and `derived_rule` (on a record for a filed rule request from `aegis_request_<alias>`; the command and rule are redacted when redaction is on, and for a dynamic profile the record also carries `target_host` whether or not `log_commands` is on)
 - duration, and the exit code when a command exited non-zero
 - `repeated`, only on a refusal summary record: how many refused calls the record counts. Refused calls are recorded individually up to a small budget per caller and configured host in each one-minute window; further refused calls in that window are counted into summary records instead of one record each. See [docs/security.md](security.md#bounded-refusal-records).
 

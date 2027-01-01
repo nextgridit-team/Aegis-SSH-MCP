@@ -20,6 +20,11 @@ func (call *toolCall) isCheck() bool {
 	return call.mode == checkCommand
 }
 
+// isRequest reports whether the invocation files a rule request.
+func (call *toolCall) isRequest() bool {
+	return call.mode == requestRule
+}
+
 // rejectStealthHostCheck refuses a check for a host that enables stealth
 // mode.  It never applies to a real call.
 func (call *toolCall) rejectStealthHostCheck() *callOutcome {
