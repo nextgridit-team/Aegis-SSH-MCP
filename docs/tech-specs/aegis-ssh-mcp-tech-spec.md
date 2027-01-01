@@ -643,7 +643,9 @@ Workflows:
 - `.github/workflows/fuzz.yml` — the `short` job runs the three Go fuzz targets
   for a fixed 60 seconds each on pull requests and the merge queue; the `long`
   job runs the same targets nightly and on manual dispatch, with the per-target
-  time set by the `fuzztime` input.
+  time set by the `fuzztime` input. The `long` job refuses a `fuzztime` that is
+  not a positive Go duration or exceeds 110 minutes, because three sequential
+  runs must fit its 360-minute budget; the check runs before any fuzz step.
 - `.github/workflows/vulnerability-scan.yml` — runs `govulncheck ./...` once a
   week on `main` and on manual dispatch.
 

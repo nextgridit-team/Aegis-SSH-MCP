@@ -2,10 +2,14 @@
 package main
 
 import (
+	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func dockerBaseImages(t *testing.T) []string {
@@ -140,6 +144,100 @@ func TestFuzzWorkflowRunsShortAndLongFuzzChecks(t *testing.T) {
 			t.Fatalf("long fuzz job does not vary the time limit with %q", check)
 		}
 	}
+}
+
+type fuzzTimeCheck struct {
+	python   string
+	script   string
+	max      string
+	fuzztime string
+	accepted bool
+}
+
+func TestFuzzWorkflowValidatesFuzzTimeBeforeFuzzing(t *testing.T) {
+	t.Parallel()
+
+	text := readRepoFile(t, filepath.Join(".github", "workflows", "fuzz.yml"))
+	long := workflowJob(t, text, "long", "")
+	validateAt := strings.Index(long, "Validate the fuzz time")
+	firstFuzzAt := strings.Index(long, "Fuzz the command parser")
+	if validateAt < 0 || firstFuzzAt < 0 || validateAt > firstFuzzAt {
+		t.Fatal("long fuzz job must validate the fuzz time before the first fuzz step")
+	}
+	match := regexp.MustCompile(`(?m)^\s*MAX_FUZZTIME:\s*(\S+)\s*$`).FindStringSubmatch(long)
+	if match == nil {
+		t.Fatal("long fuzz job does not set MAX_FUZZTIME")
+	}
+	script := workflowPythonBlock(t, long)
+
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	cases := []fuzzTimeCheck{
+		{fuzztime: "15m", accepted: true},
+		{fuzztime: "30m", accepted: true},
+		{fuzztime: "110m", accepted: true},
+		{fuzztime: "1h30m", accepted: true},
+		{fuzztime: "6600s", accepted: true},
+		{fuzztime: "111m", accepted: false},
+		{fuzztime: "110m1s", accepted: false},
+		{fuzztime: "2h", accepted: false},
+		{fuzztime: "0", accepted: false},
+		{fuzztime: "0s", accepted: false},
+		{fuzztime: "-30m", accepted: false},
+		{fuzztime: "banana", accepted: false},
+		{fuzztime: "", accepted: false},
+	}
+	for _, tc := range cases {
+		check := tc
+		check.python = python
+		check.script = script
+		check.max = match[1]
+		runFuzzTimeCheck(t, check)
+	}
+}
+
+func runFuzzTimeCheck(t *testing.T, check fuzzTimeCheck) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, check.python, "-c", check.script)
+	cmd.Env = append(os.Environ(), "FUZZTIME="+check.fuzztime, "MAX_FUZZTIME="+check.max)
+	out, err := cmd.CombinedOutput()
+	if check.accepted {
+		if err != nil {
+			t.Fatalf("fuzztime %q was refused: %v\n%s", check.fuzztime, err, out)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatalf("fuzztime %q was accepted, want a refusal", check.fuzztime)
+	}
+	if !strings.Contains(string(out), "fuzztime") {
+		t.Fatalf("fuzztime %q refusal does not name the input: %s", check.fuzztime, out)
+	}
+}
+
+func workflowPythonBlock(t *testing.T, job string) string {
+	t.Helper()
+
+	const opener = "python3 - <<'PYTHON'\n"
+	start := strings.Index(job, opener)
+	if start < 0 {
+		t.Fatal("long fuzz job has no inline PYTHON block")
+	}
+	rest := job[start+len(opener):]
+	end := strings.Index(rest, "\n          PYTHON")
+	if end < 0 {
+		t.Fatal("inline PYTHON block is not terminated")
+	}
+	var code []string
+	for _, line := range strings.Split(rest[:end], "\n") {
+		code = append(code, strings.TrimPrefix(line, "          "))
+	}
+	return strings.Join(code, "\n")
 }
 
 func workflowJob(t *testing.T, text, name, next string) string {
