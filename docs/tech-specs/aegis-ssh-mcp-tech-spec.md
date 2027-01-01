@@ -204,6 +204,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- access.go
 |   |   |-- access_test.go
 |   |   |-- audit_reason_test.go
+|   |   |-- check_tool_limits_test.go
 |   |   |-- check_tool_test.go
 |   |   |-- isolation_test.go
 |   |   |-- limits_test.go
