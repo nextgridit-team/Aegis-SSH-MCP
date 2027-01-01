@@ -36,7 +36,11 @@ You cannot match on the ID itself.
 The command text is still a strong handle, because the command that was checked is
 exactly the command that runs: the `a2` argument in the `execve` record is the text
 the gateway validated. Match it against the `command` field (when `log_commands` is
-on) or the `operation_class` in the gateway record.
+on) or the `operation_class` in the gateway record. When `redaction_enabled` is on
+with non-empty `redaction_patterns` — the pairing `docs/config.md` recommends with
+`log_commands` — the `command` field is masked (`[REDACTED]`) where a pattern
+matched, so an exact match against `a2` fails for those arguments; compare the
+unredacted prefix instead, or fall back to `operation_class`.
 
 ## What the server needs
 
@@ -86,8 +90,9 @@ and search with `-ui 1001` rather than `-ul 1001`.
 
 One audited `execve` produces one event group: a `SYSCALL` record, an `EXECVE`
 record, a `CWD` record and one `PATH` record per file argument. For a short command
-such as `uptime` that is roughly 800 bytes of log; a measured average audit line in
-the test capture was about 150 bytes.
+such as `uptime` that is roughly 800 bytes of log (an estimate from the record
+layout, in which a typical record line is about 150 bytes), so budget about a
+kilobyte per command.
 
 Because the rule is scoped to one account, the log grows only with that account's
 executions, not with every process on the server. Aegis also bounds how fast commands
@@ -164,7 +169,10 @@ The record is one JSON line. Note from it:
 - `configured_host` — the host alias the call was served by.
 - `operation_class` — the validated executable name, for example `uptime`.
 - `command` — the normalized command text, present only when the host sets
-  `"log_commands": true`.
+  `"log_commands": true`. With `redaction_enabled` on and non-empty
+  `redaction_patterns`, matching spans are masked as `[REDACTED]`; the field is
+  also capped at 2,000 characters with a trailing ` ...[truncated]` marker, so
+  compare its unredacted prefix rather than requiring an exact match against `a2`.
 - `decision` — `PASS` for a command that ran.
 - `exit_code` — present when the command exited non-zero.
 - `request_id_delivery` — `accepted` or `refused` when the host sets
@@ -205,8 +213,10 @@ type=SYSCALL msg=audit(1768478400.456:456): arch=c000003e syscall=59 success=yes
 
 **5. Confirm the match.** The `a2` argument should be the command text the gateway
 checked (when `log_commands` is on) or its executable (`operation_class`); the account
-and session confirm it ran as the Aegis user in an SSH login. `ausearch` exits `0` when
-it found events and `1` when it found none, so the check can be scripted.
+and session confirm it ran as the Aegis user in an SSH login. With redaction on or a
+command longer than 2,000 characters, match the unredacted prefix of the gateway's
+`command` field or fall back to `operation_class`. `ausearch` exits `0` when it found
+events and `1` when it found none, so the check can be scripted.
 
 ## What this does not prove
 
@@ -264,18 +274,23 @@ Tested, with output in the pull request:
 - `augenrules` merging `/etc/audit/rules.d/*.rules` into `/etc/audit/audit.rules`
   (sort order, comment stripping, directive hoisting).
 - `ausearch` query syntax against an audit log in the real record format: `-k`,
-  `-ul`/`-ui`, `--session`, and the two-argument `-ts`/`-te` window; exit codes `0`
-  (match) and `1` (no match).
+  `-ul`/`-ui`, `--session`, the two-argument `-ts`/`-te` window, and `-ts recent`;
+  exit codes `0` (match) and `1` (no match).
 - The `aureport --key` summary.
 - The gateway-side search `docker compose logs aegis-ssh-mcp | grep -F
   '"correlation_id":"<id>"'` capturing a record written to stderr.
-- The UTC-to-local-time conversion used for the `-ts`/`-te` window.
+- The UTC-to-local-time conversion used for the `-ts`/`-te` window, and the plain
+  shell helpers `id -u <user>` and `date +%x`.
 
 Not tested, because kernel audit was unavailable:
 
 - Loading rules into a live kernel (`auditctl -R`, `augenrules --load`).
 - Live capture of `execve` records, and the `auditctl -l` / `auditctl -s` output on a
   running `auditd`.
+- Deleting the rule from the running kernel with `auditctl -d always,exit ...`.
+
+The `rm` of the rule file in the undo section is an ordinary file deletion and needs
+no audit subsystem.
 
 The rule syntax, record format and query options above are taken from the installed
 `audit.rules(7)`, `auditctl(8)`, `ausearch(8)`, `augenrules(8)`, `aureport(8)` and
