@@ -1,0 +1,74 @@
+name: Fuzz
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Fuzz time per target as a Go duration (for example 30m)
+        required: false
+        default: 30m
+  schedule:
+    - cron: '41 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  short:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ./go.mod
+          cache-dependency-path: ./go.sum
+      - name: Fuzz the command parser
+        run: >-
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime=60s -fuzzminimizetime=5s
+          -timeout=5m ./internal/command/
+      - name: Fuzz the bundled profile check
+        run: >-
+          go test -run='^$' -fuzz='^FuzzBundledProfileValidation$' -fuzztime=60s
+          -fuzzminimizetime=5s -timeout=5m ./internal/rules/
+      - name: Fuzz the pipeline filters
+        run: >-
+          go test -run='^$' -fuzz='^FuzzPipelineFilters$' -fuzztime=60s
+          -fuzzminimizetime=5s -timeout=5m ./internal/rules/
+
+  long:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      FUZZTIME: ${{ github.event.inputs.fuzztime || '15m' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ./go.mod
+          cache-dependency-path: ./go.sum
+      - name: Fuzz the command parser
+        run: >-
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime="${FUZZTIME}"
+          -fuzzminimizetime=5s -timeout=350m ./internal/command/
+      - name: Fuzz the bundled profile check
+        run: >-
+          go test -run='^$' -fuzz='^FuzzBundledProfileValidation$' -fuzztime="${FUZZTIME}"
+          -fuzzminimizetime=5s -timeout=350m ./internal/rules/
+      - name: Fuzz the pipeline filters
+        run: >-
+          go test -run='^$' -fuzz='^FuzzPipelineFilters$' -fuzztime="${FUZZTIME}"
+          -fuzzminimizetime=5s -timeout=350m ./internal/rules/

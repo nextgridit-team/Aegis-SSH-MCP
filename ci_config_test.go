@@ -110,6 +110,56 @@ func TestWeeklyWorkflowRunsGovulncheck(t *testing.T) {
 	}
 }
 
+func TestFuzzWorkflowRunsShortAndLongFuzzChecks(t *testing.T) {
+	t.Parallel()
+
+	text := readRepoFile(t, filepath.Join(".github", "workflows", "fuzz.yml"))
+	for _, trigger := range []string{"  pull_request:", "  merge_group:", "  workflow_dispatch:", "  schedule:", "cron:"} {
+		if !strings.Contains(text, trigger) {
+			t.Fatalf("fuzz.yml missing trigger %q", trigger)
+		}
+	}
+
+	short := workflowJob(t, text, "short", "long")
+	long := workflowJob(t, text, "long", "")
+	targets := []string{"FuzzParse", "FuzzBundledProfileValidation", "FuzzPipelineFilters"}
+	for _, target := range targets {
+		for _, job := range []string{short, long} {
+			if !strings.Contains(job, "-fuzz='^"+target+"$'") {
+				t.Fatalf("fuzz job does not run %s", target)
+			}
+		}
+	}
+	for _, check := range []string{"-fuzztime=60s", "-fuzzminimizetime=5s"} {
+		if !strings.Contains(short, check) {
+			t.Fatalf("short fuzz job does not set fixed limit %q", check)
+		}
+	}
+	for _, check := range []string{"FUZZTIME:", "github.event.inputs.fuzztime", `-fuzztime="${FUZZTIME}"`} {
+		if !strings.Contains(long, check) {
+			t.Fatalf("long fuzz job does not vary the time limit with %q", check)
+		}
+	}
+}
+
+func workflowJob(t *testing.T, text, name, next string) string {
+	t.Helper()
+
+	start := strings.Index(text, "\n  "+name+":\n")
+	if start < 0 {
+		t.Fatalf("workflow has no %s job", name)
+	}
+	rest := text[start:]
+	if next == "" {
+		return rest
+	}
+	end := strings.Index(rest, "\n  "+next+":\n")
+	if end < 0 {
+		t.Fatalf("workflow has no %s job after %s", next, name)
+	}
+	return rest[:end]
+}
+
 func TestGolangciLintConfigIsCheckedIn(t *testing.T) {
 	t.Parallel()
 
