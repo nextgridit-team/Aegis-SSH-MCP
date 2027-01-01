@@ -927,8 +927,8 @@ class InstallScriptTests(unittest.TestCase):
             data = path.read_text(encoding="utf-8")
             if path.name == "readonly-safe.json":
                 data = data.replace('"profile_name": "readonly-safe"', '"profile_name": "readonly-safe"')
-                data = data.replace('"^uptime(\\\\s|$)",', '"^uptime(\\\\s|$)",', 1)
-                data = data.replace('"^id(\\\\s|$)",', '"^uptime(\\\\s|$)",\n    "^id(\\\\s|$)",', 1)
+                data = data.replace('"^uptime(\\\\s+.*)?$",', '"^uptime(\\\\s+.*)?$",', 1)
+                data = data.replace('"^id(\\\\s+.*)?$",', '"^uptime(\\\\s+.*)?$",\n    "^id(\\\\s+.*)?$",', 1)
             (alt_rules / path.name).write_text(data, encoding="utf-8")
         updated_before = (alt_rules / "readonly-safe.json").read_bytes()
         self.assertNotEqual(updated_before, (target / "rules" / "readonly-safe.json").read_bytes())

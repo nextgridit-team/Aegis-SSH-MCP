@@ -17,14 +17,15 @@
     "^journalctl(?: (?:-[abexqrlkmN]+|-[abexqrlkmN]*[unopStTgF](?:\\S+|\\s+(?:\\S+|'[^']*'))|-b -?[0-9]+|--(?:dmesg|system|user|merge|no-pager|full|utc|reverse|catalog|pager-end|quiet|all|disk-usage|list-boots|no-hostname|verify|no-full|show-cursor|no-show-cursor)|--(?:unit|lines|output|priority|since|until|identifier|exclude-identifier|grep|field|output-fields|boot)(?:=|\\s+)(?:\\S+|'[^']*')))*$",
     "^tail\\s+(-n\\s+\\d+\\s+)?/var/log/\\S+$",
     "^head\\s+(-n\\s+\\d+\\s+)?/var/log/\\S+$",
-    "^grep\\s+.*\\s+/var/log/\\S+$",
-    "^zgrep\\s+.*\\s+/var/log/\\S+$",
+    "^grep\\s+((-[ivcnEFGPwxoqsH]+|-[mABC]\\d+|-(m|A|B|C)\\s+\\d+)\\s+)*('(?:'\"'\"'|[^-'])(?:[^']|'\"'\"')*'|''|[^-'\\s]\\S*)\\s+/var/log/\\S+$",
+    "^zgrep\\s+((-[ivcnEFGPwxoqsH]+|-[mABC]\\d+|-(m|A|B|C)\\s+\\d+)\\s+)*('(?:'\"'\"'|[^-'])(?:[^']|'\"'\"')*'|''|[^-'\\s]\\S*)\\s+/var/log/\\S+$",
     "^ls(?: -[A-Za-z]+)* /var/log(?:/(?:[^./\\s]|\\.[^./\\s])[^/\\s]*)*/?$",
     "^cat\\s+/var/log/\\S+$",
-    "^find\\s+/var/log(?:/(?:[^./\\s]|\\.[^./\\s])[^/\\s]*)*/?\\s+-maxdepth\\s+\\d+(?:\\s+-(?:name|iname|path|ipath)\\s+\\S+|\\s+-type\\s+[fdl]|\\s+-(?:mtime|mmin)\\s+[+-]?\\d+|\\s+-size\\s+[+-]?\\d+[ckMG]?|\\s+-(?:user|group|perm)\\s+\\S+|\\s+-empty|\\s+-print0?)*$"
+    "^find\\s+/var/log(?:/(?:[^./\\s]|\\.[^./\\s])[^/\\s]*)*/?\\s+-maxdepth\\s+\\d+(?:\\s+-(?:name|iname)\\s+(?:'(?:'\"'\"'|[^'/])(?:[^'/]|'\"'\"')*'|''|[^/\\s]+)|\\s+-(?:path|ipath)\\s+\\S+|\\s+-type\\s+[fdl]|\\s+-(?:mtime|mmin)\\s+[+-]?\\d+|\\s+-size\\s+[+-]?\\d+[ckMG]?|\\s+-(?:user|group|perm)\\s+\\S+|\\s+-empty|\\s+-print0?)*$"
   ],
   "blacklist_regex": [
     "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
+    "^z?grep(\\s+.*)?\\s(-f|--file)(=|\\s|$)",
     ";",
     "&&",
     "\\|\\|",
