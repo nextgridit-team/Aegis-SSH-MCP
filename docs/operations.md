@@ -350,6 +350,24 @@ folder.
 `docker compose down` removes the container named `aegis-ssh-mcp`; it does not
 remove bind-mounted configs, keys or rules.
 
+## Audit log copy to a syslog receiver
+
+The gateway can send a copy of every audit record to a syslog receiver (RFC
+5424) over TLS. It is off by default; add the optional settings to `.env` and
+recreate the container:
+
+```sh
+AEGIS_AUDIT_SYSLOG_ADDR=logserver.example.com:6514
+AEGIS_AUDIT_SYSLOG_CA_FILE=/certs/audit-ca.crt
+```
+
+The receiver certificate is always verified and plain TCP is allowed only to a
+receiver on the same machine. The local log stays complete and is written
+first; a slow or unavailable receiver does not block commands, and the lost
+count is reported when it is reachable again. Existing `.env` files need no
+change. See [docs/audit-forwarding.md](audit-forwarding.md) for the settings,
+the strict-mode decision and an rsyslog example.
+
 ## Compatibility notes
 
 - **MCP protocol**: `initialize` negotiates the protocol version with the MCP

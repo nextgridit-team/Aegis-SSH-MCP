@@ -34,6 +34,12 @@ services:
       # Uncomment for HTTPS:
       # AEGIS_SSE_TLS_CERT_FILE: /certs/tls.crt
       # AEGIS_SSE_TLS_KEY_FILE: /certs/tls.key
+      # Optional copy of every audit record to a syslog receiver (RFC 5424
+      # over TLS). Off unless AEGIS_AUDIT_SYSLOG_ADDR is set in .env; see
+      # docs/audit-forwarding.md.
+      AEGIS_AUDIT_SYSLOG_ADDR: ${AEGIS_AUDIT_SYSLOG_ADDR:-}
+      AEGIS_AUDIT_SYSLOG_PLAIN: "${AEGIS_AUDIT_SYSLOG_PLAIN:-false}"
+      AEGIS_AUDIT_SYSLOG_CA_FILE: ${AEGIS_AUDIT_SYSLOG_CA_FILE:-}
 
     ports:
       # Loopback-only. Cleartext SSE must not be reachable from the network.
