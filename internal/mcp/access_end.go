@@ -180,17 +180,19 @@ func earliestAccessEnd(hostEnd, keyEnd time.Time) (time.Time, string) {
 // applies to the call, so a command running when the end arrives is stopped
 // the same way as at its time limit: the connection is closed.  An end that
 // has already arrived cancels at once instead of letting the command run.
-func (call *toolCall) executionContext() (context.Context, context.CancelFunc) {
+// parent carries the caller's context and any request-scoped values the
+// caller set on it.
+func (call *toolCall) executionContext(parent context.Context) (context.Context, context.CancelFunc) {
 	if call.accessEnd.IsZero() {
-		return call.ctx, func() {}
+		return parent, func() {}
 	}
 	remaining := call.accessEnd.Sub(call.server.clock())
 	if remaining <= 0 {
-		expired, cancel := context.WithCancel(call.ctx)
+		expired, cancel := context.WithCancel(parent)
 		cancel()
 		return expired, cancel
 	}
-	return context.WithTimeout(call.ctx, remaining)
+	return context.WithTimeout(parent, remaining)
 }
 
 // stoppedAtAccessEnd reports whether a failed command was stopped because the

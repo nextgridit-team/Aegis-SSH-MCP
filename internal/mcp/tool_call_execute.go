@@ -13,7 +13,8 @@ import (
 // so a command running when the end arrives is stopped like at its time
 // limit.
 func (call *toolCall) executeCommand(cmd validatedCommand) callOutcome {
-	execCtx, cancel := call.executionContext()
+	ctx := sshexec.WithRequestID(call.ctx, call.correlationID)
+	execCtx, cancel := call.executionContext(ctx)
 	defer cancel()
 
 	result, err := sshexec.ExecuteContext(execCtx, call.execCfg, cmd.normalized)
@@ -46,9 +47,10 @@ func (call *toolCall) executeCommand(cmd validatedCommand) callOutcome {
 	return callOutcome{
 		result: mcp.NewToolResultText(formatOutput(result)),
 		entry: audit.Entry{
-			OperationClass: call.operationClass,
-			Decision:       "PASS",
-			ExitCode:       result.ExitCode,
+			OperationClass:    call.operationClass,
+			Decision:          "PASS",
+			ExitCode:          result.ExitCode,
+			RequestIDDelivery: string(result.RequestIDDelivery),
 		},
 	}
 }
