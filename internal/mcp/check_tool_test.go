@@ -177,7 +177,8 @@ func TestCheckDoesNotConnectOrResolveName(t *testing.T) {
 		h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
 		ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
 
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		listenCfg := &net.ListenConfig{}
+		listener, err := listenCfg.Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatalf("listen: %v", err)
 		}
@@ -237,16 +238,19 @@ func TestCheckDoesNotConnectOrResolveName(t *testing.T) {
 
 		original := net.DefaultResolver
 		var lookups atomic.Int32
-		net.DefaultResolver = &net.Resolver{
+		resolver := &net.Resolver{
 			PreferGo: true,
 			Dial: func(_ context.Context, _, _ string) (net.Conn, error) {
 				lookups.Add(1)
 				return nil, fmt.Errorf("name resolution attempted in test")
 			},
 		}
+		net.DefaultResolver = resolver
 		t.Cleanup(func() { net.DefaultResolver = original })
 
-		if _, err := net.LookupHost("check-target.invalid"); err == nil {
+		probeCtx, cancelProbe := context.WithTimeout(context.Background(), time.Second)
+		defer cancelProbe()
+		if _, err := resolver.LookupHost(probeCtx, "check-target.invalid"); err == nil {
 			t.Fatal("resolver probe unexpectedly succeeded")
 		}
 		if lookups.Load() == 0 {
