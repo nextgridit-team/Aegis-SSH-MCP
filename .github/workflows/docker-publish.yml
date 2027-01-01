@@ -61,6 +61,8 @@ jobs:
       - name: Build the runtime image
         run: docker build --build-arg "AEGIS_VERSION=sha-${GITHUB_SHA}" --tag mcp-check .
       - name: Install with the script and a throwaway SSH server
+        env:
+          AEGIS_E2E_FILE_REF: ${{ github.sha }}
         run: python3 tests/install_script_e2e.py
       - name: Check the packaged MCP protocol over stdio
         env:
