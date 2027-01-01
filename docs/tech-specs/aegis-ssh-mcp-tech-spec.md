@@ -243,7 +243,9 @@ delivered as an SSE `message` event on the open stream.
 |-- tests
 |   |-- install_script_e2e.py
 |   |-- install_script_test.go
-|   `-- install_script_test.py
+|   |-- install_script_test.py
+|   |-- verify_image_test.go
+|   `-- verify_image_test.py
 `-- versions_test.go
 ```
 

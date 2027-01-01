@@ -92,8 +92,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     env:
       IMAGE: ghcr.io/nextgridit-team/aegis-ssh-mcp
+      COSIGN_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,6 +125,79 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             AEGIS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('sha-{0}', github.sha) }}
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Generate the SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.publish.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.58.0
+      - name: Write the provenance statement
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg ref "$GITHUB_REF" \
+            --arg sha "$GITHUB_SHA" \
+            --arg repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+            '{
+              buildDefinition: {
+                buildType: "https://actions.github.io/buildtypes/workflow/v1",
+                externalParameters: {
+                  workflow: {
+                    ref: $ref,
+                    repository: $repo,
+                    path: ".github/workflows/docker-publish.yml"
+                  }
+                },
+                internalParameters: {
+                  github: { event_name: $event, runner_environment: "github-hosted" }
+                },
+                resolvedDependencies: [
+                  { uri: ("git+" + $repo + "@" + $ref), digest: { gitCommit: $sha } }
+                ]
+              },
+              runDetails: {
+                builder: { id: "https://github.com/actions/runner/github-hosted" },
+                metadata: { invocationId: $run }
+              }
+            }' > provenance.json
+      - name: Sign the image and attach the SBOM and provenance
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$IMAGE@$DIGEST"
+          cosign sign --yes --recursive "$image"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$image"
+          cosign attest --yes --type slsaprovenance1 --predicate provenance.json "$image"
+      - name: Verify the signature and attestations
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$IMAGE@$DIGEST"
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/docker-publish.yml@${GITHUB_REF}"
+          if ! cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$COSIGN_ISSUER" "$image" >/dev/null; then
+            echo "Missing or invalid image signature for $image: expected $identity" >&2
+            exit 1
+          fi
+          if ! cosign verify-attestation --type spdxjson --certificate-identity "$identity" --certificate-oidc-issuer "$COSIGN_ISSUER" "$image" >/dev/null; then
+            echo "Missing or invalid SBOM attestation for $image" >&2
+            exit 1
+          fi
+          if ! cosign verify-attestation --type slsaprovenance1 --certificate-identity "$identity" --certificate-oidc-issuer "$COSIGN_ISSUER" "$image" >/dev/null; then
+            echo "Missing or invalid provenance attestation for $image" >&2
+            exit 1
+          fi
+          echo "Verified signature, SBOM and provenance for \`$image\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the registry serves this commit
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
