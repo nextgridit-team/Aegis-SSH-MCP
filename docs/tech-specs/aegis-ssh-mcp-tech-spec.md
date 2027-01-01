@@ -250,6 +250,7 @@ Responsibilities:
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
 - default `require_reason` to true and allow an explicit false
+- default `log_commands` to false and allow an explicit true
 - apply default `command_timeout_seconds=30`
 - normalize and deduplicate `api_keys`
 - scan the `configs/` directory
@@ -315,6 +316,10 @@ Responsibilities:
 - normalize the untrusted `agent_reason` to one bounded line with no
   invisible character; it is stored as a claim and never used to make a
   decision
+- when a host enables `log_commands`, record the redacted command text as
+  `command` (normalized for parsed commands, cleaned received text otherwise)
+  and the requested dynamic target host as `target_host`, one line, capped at
+  2,000 characters; command output is still never stored
 
 ### `internal/mcp`
 
@@ -337,6 +342,9 @@ Key files:
 - `reason.go`
   - `reason` argument schema option and refusal message
   - untrusted reason extraction, normalization and host redaction
+- `log_command.go`
+  - optional redacted command and target-host preparation
+  - warnings for hosts logging commands without redaction patterns
 - `server.go`
   - tool registration
   - config reload handling
@@ -365,6 +373,7 @@ Host config schema:
   "password": "",
   "rule_profile": "readonly-safe",
   "require_reason": true,
+  "log_commands": false,
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "stealth_mode": false,
@@ -391,6 +400,7 @@ Dynamic profile schema:
   "password": "",
   "rule_profile": "readonly-safe",
   "require_reason": true,
+  "log_commands": false,
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "stealth_mode": false,
@@ -416,6 +426,7 @@ Notes:
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
 - `require_reason` defaults to true; a missing or empty `reason` argument is refused before any connection, and `false` makes the argument optional for fixed-call clients
+- `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload
 - `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
@@ -543,6 +554,7 @@ Important implementation detail:
 - command validation occurs before any SSH connection attempt
 - host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for SSE sessions
 - the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
+- the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
