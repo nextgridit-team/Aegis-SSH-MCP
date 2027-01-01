@@ -32,17 +32,26 @@ func doSSEPathRequest(t *testing.T, f *sseServerFixture, endpoint sseEndpointCas
 	})
 }
 
-func assertSameAuthReply(t *testing.T, got, want httpReply, wantStatus int, wantBody, wantChallenge string) {
+type sseAuthExpectation struct {
+	body      string
+	challenge string
+}
+
+func assertAuthReply(t *testing.T, got httpReply, want sseAuthExpectation) {
 	t.Helper()
-	if got.status != wantStatus {
-		t.Fatalf("status = %d, want %d (body=%q)", got.status, wantStatus, got.body)
+	if got.status != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d (body=%q)", got.status, http.StatusUnauthorized, got.body)
 	}
-	if got.body != wantBody {
-		t.Fatalf("body = %q, want %q", got.body, wantBody)
+	if got.body != want.body {
+		t.Fatalf("body = %q, want %q", got.body, want.body)
 	}
-	if challenge := got.header.Get("WWW-Authenticate"); challenge != wantChallenge {
-		t.Fatalf("WWW-Authenticate = %q, want %q", challenge, wantChallenge)
+	if challenge := got.header.Get("WWW-Authenticate"); challenge != want.challenge {
+		t.Fatalf("WWW-Authenticate = %q, want %q", challenge, want.challenge)
 	}
+}
+
+func assertRepliesMatch(t *testing.T, got, want httpReply) {
+	t.Helper()
 	if got.status != want.status || got.body != want.body || got.header.Get("WWW-Authenticate") != want.header.Get("WWW-Authenticate") {
 		t.Fatalf("response differs between endpoint shapes: got %d %q %q, want %d %q %q",
 			got.status, got.body, got.header.Get("WWW-Authenticate"),
@@ -55,39 +64,36 @@ func TestSSERequiresBearerTokenOnEveryEndpointPath(t *testing.T) {
 	configured := sseEndpointCases()[0]
 
 	tokenCases := []struct {
-		name          string
-		token         string
-		wantBody      string
-		wantChallenge string
+		name  string
+		token string
+		want  sseAuthExpectation
 	}{
 		{
-			name:          "missing token",
-			token:         "",
-			wantBody:      "missing bearer token\n",
-			wantChallenge: `Bearer realm="aegis-ssh-mcp", error="invalid_request"`,
+			name:  "missing token",
+			token: "",
+			want:  sseAuthExpectation{body: "missing bearer token\n", challenge: `Bearer realm="aegis-ssh-mcp", error="invalid_request"`},
 		},
 		{
-			name:          "invalid token",
-			token:         "not-a-configured-token",
-			wantBody:      "invalid bearer token\n",
-			wantChallenge: `Bearer realm="aegis-ssh-mcp", error="invalid_token"`,
+			name:  "invalid token",
+			token: "not-a-configured-token",
+			want:  sseAuthExpectation{body: "invalid bearer token\n", challenge: `Bearer realm="aegis-ssh-mcp", error="invalid_token"`},
 		},
 		{
-			name:          "other host token",
-			token:         "token-beta",
-			wantBody:      "bearer token is not authorized for this endpoint\n",
-			wantChallenge: `Bearer realm="aegis-ssh-mcp", error="invalid_token"`,
+			name:  "other host token",
+			token: "token-beta",
+			want:  sseAuthExpectation{body: "bearer token is not authorized for this endpoint\n", challenge: `Bearer realm="aegis-ssh-mcp", error="invalid_token"`},
 		},
 	}
 
 	for _, tokenCase := range tokenCases {
 		t.Run(tokenCase.name, func(t *testing.T) {
 			configuredReply := doSSEPathRequest(t, f, configured, tokenCase.token)
-			assertSameAuthReply(t, configuredReply, configuredReply, http.StatusUnauthorized, tokenCase.wantBody, tokenCase.wantChallenge)
+			assertAuthReply(t, configuredReply, tokenCase.want)
 			for _, endpoint := range sseEndpointCases()[1:] {
 				t.Run(endpoint.name, func(t *testing.T) {
 					reply := doSSEPathRequest(t, f, endpoint, tokenCase.token)
-					assertSameAuthReply(t, reply, configuredReply, http.StatusUnauthorized, tokenCase.wantBody, tokenCase.wantChallenge)
+					assertAuthReply(t, reply, tokenCase.want)
+					assertRepliesMatch(t, reply, configuredReply)
 				})
 			}
 		})

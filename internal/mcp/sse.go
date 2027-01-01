@@ -134,7 +134,15 @@ func (a *AegisServer) wrapSSEAuth() http.Handler {
 			return
 		}
 
-		ctx, err := a.authorizeSSERequest(r, target)
+		requestedAlias := target.endpointAlias
+		if target.found {
+			requestedAlias = target.alias
+		}
+
+		ctx, err := a.authenticatedContextForRequest(r, requestedAlias)
+		if err == nil && !target.found {
+			err = fmt.Errorf("bearer token is not authorized for this endpoint")
+		}
 		if err != nil {
 			setBearerChallenge(w, err)
 			http.Error(w, err.Error(), http.StatusUnauthorized)
@@ -231,22 +239,6 @@ func (a *AegisServer) resolveSSEEndpointPath(path string) (sseEndpointRequest, b
 	}
 
 	return request, true
-}
-
-func (a *AegisServer) authorizeSSERequest(r *http.Request, target sseEndpointRequest) (context.Context, error) {
-	requestedAlias := target.endpointAlias
-	if target.found {
-		requestedAlias = target.alias
-	}
-
-	ctx, err := a.authenticatedContextForRequest(r, requestedAlias)
-	if err != nil {
-		return nil, err
-	}
-	if !target.found {
-		return nil, fmt.Errorf("bearer token is not authorized for this endpoint")
-	}
-	return ctx, nil
 }
 
 func (a *AegisServer) sseHandlerForAlias(alias string) http.Handler {
