@@ -248,6 +248,27 @@ host it probes adds one audit record with actor `aegis-system`,
 `operation_class` `host_check`, `check` `true`, the host alias in
 `configured_host` and decision `PASS` or `FAIL`.
 
+## First start from container settings
+
+Some containers, such as the Unraid template in [docs/unraid.md](unraid.md), cannot run `install.sh`. Setting `AEGIS_SETUP=true` makes the gateway create the first host before it loads its configuration. It is off by default, so existing installations and the Compose file are unchanged.
+
+| Setting | Meaning |
+| :--- | :--- |
+| `AEGIS_SETUP` | `true` turns first-start setup on (default: off). |
+| `AEGIS_SETUP_HOST_NAME` | Alias for the first host: 1 to 32 lowercase letters, digits or hyphens. |
+| `AEGIS_SETUP_HOST_ADDRESS` | Hostname or IP address of the first SSH host. No default. |
+| `AEGIS_SETUP_SSH_PORT` | SSH port on the first host (default `22`). |
+| `AEGIS_SETUP_SSH_USER` | SSH user on the first host. |
+| `AEGIS_SETUP_HOST_FINGERPRINT` | Pinned `SHA256:...` host key fingerprint. No default; the all-zero placeholder is refused. |
+| `AEGIS_SETUP_PROFILE` | Rule profile for the first host (default `readonly-safe`); it must exist in the rules directory. |
+| `AEGIS_KEYS_DIR` | Directory for generated SSH keys; default is the `keys` directory beside `AEGIS_CONFIGS_DIR`. |
+| `AEGIS_SSE_BASE_URL` | Client address; required when a certificate is generated (TLS enabled, both certificate paths set, both files missing), where it must be an `https://` address and names the certificate. |
+| `AEGIS_SSE_TLS_CERT_FILE`, `AEGIS_SSE_TLS_KEY_FILE` | Paths the SSE listener uses; when both are missing, a self-signed pair is generated there. |
+
+On a start where `configs/<host-name>.json` does not exist, it creates the config (mode `0600`, with a new random 64-character hex bearer token), an Ed25519 key pair `keys/<host-name>_ed25519` and `keys/<host-name>_ed25519.pub` (mode `0600`) and, when TLS is enabled and both certificate files are missing, a self-signed certificate and key (certificate `0644`, key `0600`; valid for ten years for `localhost`, `127.0.0.1`, `::1` and the `AEGIS_SSE_BASE_URL` host). Directories are created `0700`. Files belong to the user the container runs as (`65532` in the image, `99:100` under the Unraid template).
+
+Existing files are never replaced: when the host config exists the host step does nothing, and a key or certificate file that exists without its partner stops startup with a message instead of being overwritten. A missing or invalid setting stops startup with a message naming the setting and creates nothing. The log lists the created file paths only; the token and key material are never written to the log. Read the token from `configs/<host-name>.json` in the configs directory and the public key from `keys/<host-name>_ed25519.pub`.
+
 ## Upgrade
 
 ### With the installer

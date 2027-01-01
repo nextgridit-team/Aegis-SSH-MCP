@@ -537,6 +537,25 @@ fails intentionally.
 Missing or invalid bearer tokens return `401 Unauthorized` with a `WWW-Authenticate: Bearer ...` challenge.
 When TLS is disabled, the server logs a warning at startup.
 
+### First-start setup environment variables
+
+The optional first-start setup runs before the server loads its config and is off unless `AEGIS_SETUP` is true:
+
+- `AEGIS_SETUP`
+  - optional; default: off
+  - when `true`, creates a first host config, SSH key pair and bearer token in the configs and keys directories when the host config does not exist
+- `AEGIS_SETUP_HOST_NAME`, `AEGIS_SETUP_HOST_ADDRESS`, `AEGIS_SETUP_SSH_USER`, `AEGIS_SETUP_HOST_FINGERPRINT`
+  - required when the host config is created; there is no default host or token, and the all-zero fingerprint placeholder is refused
+- `AEGIS_SETUP_SSH_PORT` (default `22`), `AEGIS_SETUP_PROFILE` (default `readonly-safe`)
+- `AEGIS_KEYS_DIR`
+  - optional; default: the `keys` directory beside `AEGIS_CONFIGS_DIR`
+- `AEGIS_SSE_BASE_URL`
+  - with TLS enabled it must be an `https://` address and its host becomes a certificate name
+- `AEGIS_SSE_TLS_CERT_FILE`, `AEGIS_SSE_TLS_KEY_FILE`
+  - when both files are missing and TLS is enabled, a self-signed pair is generated there (certificate `0644`, key `0600`, directories `0700`)
+
+Existing files are never replaced. A missing or invalid setting stops startup with a message naming the setting. See [docs/operations.md](../operations.md#first-start-from-container-settings) for the file modes and behavior.
+
 Both MCP HTTP handlers apply the MCP SDK's DNS-rebinding protection with no
 allowed-hosts list configured. A request arriving over a loopback connection
 must carry a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`, with
