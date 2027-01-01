@@ -19,6 +19,7 @@ Each host config tells Aegis:
 - which rule profile to enforce
 - whether every tool call must explain why a command is sent
 - whether the full command text is recorded in the audit log
+- whether the call's request ID is sent to the host as the `AEGIS_REQ` environment variable
 - how many commands one caller key may send per minute and run at the same time
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
@@ -377,6 +378,42 @@ Example:
 
 ```json
 "log_commands": true
+```
+
+### `send_request_id`
+
+Optional.
+
+Default:
+
+```json
+false
+```
+
+When true, Aegis sends the call's correlation ID to the server as the environment variable `AEGIS_REQ` with the SSH session, through the SSH protocol's own environment request before the command starts. It is off by default, and existing host configs keep working unchanged.
+
+Behavior:
+
+- the command text is never changed for it: no prefix, no wrapper and no extra shell, so the rules check exactly the text that runs
+- the variable carries only the request ID: no reason, caller, token or host name
+- the SSH environment request only takes effect when the server allows the variable, so the target host's `sshd_config` must contain:
+
+  ```text
+  AcceptEnv AEGIS_REQ
+  ```
+
+  and the SSH service must be reloaded after that change
+- when the server refuses the variable (for example because `AcceptEnv` does not list it), the command still runs and the audit record adds `"request_id_delivery": "refused"`; when the server accepts it the record adds `"request_id_delivery": "accepted"`. A record never says `accepted` when the server did not accept the variable
+- `request_id_delivery` is written on the PASS record of an executed command; a refused, failed or cancelled call is recorded by its `decision` and does not carry the field
+- the environment request is part of session setup, so it is bounded by `timeout_seconds` and by caller cancellation
+- the check tool `aegis_check_<alias>` never connects and never sends the variable
+- what the variable proves and what not: inside the command's environment, `AEGIS_REQ` links what the machine did to the gateway's audit record for the call. It does not prove the command came through Aegis: a person with access to the server can set `AEGIS_REQ` as well, and the value carries neither the caller nor the agent's reason. Use it to correlate logs, not to authorize
+- a changed value takes effect after the config reload without a restart
+
+Example:
+
+```json
+"send_request_id": true
 ```
 
 ### `timeout_seconds`

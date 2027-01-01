@@ -421,7 +421,10 @@ the strict-mode decision and an rsyslog example.
   non-loopback address are not checked by this default, and no allowed-hosts
   list is configured.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
-  maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
+  maximum 16777216), and `send_request_id` is optional with default `false`
+  (offering the call's correlation ID to the server as the `AEGIS_REQ`
+  environment variable; the server must allow it with `AcceptEnv AEGIS_REQ`).
+  Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
 - **Command limits on update**: the gateway now bounds commands per host and
   caller key. `max_commands_per_minute` (default 30) and
@@ -442,14 +445,17 @@ the strict-mode decision and an rsyslog example.
   `configured_host`, `operation_class`, `decision` and `duration_ms`, and no
   longer carry `command_requested` or `output_summary`. A record for a command
   check from `aegis_check_<alias>` also carries `"check": true`; records for
-  real command calls are unchanged and omit the field. Refused calls are now
-  recorded individually up to a small budget per caller and configured host in
-  each one-minute window; further refused calls in that window are counted into
-  summary records carrying `repeated` and no `correlation_id`, with the reason
-  `refused calls counted without an individual record`. Parsers that count
-  refused calls should add the `repeated` value of a summary record and accept
-  a record without `correlation_id`. Update log parsers
-  before upgrading a deployment that reads those fields.
+  real command calls are unchanged and omit the field. The PASS record of an
+  executed command for a host that sets `send_request_id` also carries
+  `request_id_delivery` (`accepted` or `refused`); records for other calls omit
+  the field. Refused calls are now recorded individually up to a small budget
+  per caller and configured host in each one-minute window; further refused
+  calls in that window are counted into summary records carrying `repeated`
+  and no `correlation_id`, with the reason `refused calls counted without an
+  individual record`. Parsers that count refused calls should add the
+  `repeated` value of a summary record and accept a record without
+  `correlation_id`. Update log parsers before upgrading a deployment that
+  reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a
   small `/tmp` tmpfs.

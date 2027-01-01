@@ -171,6 +171,7 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `target_host` — present only for a dynamic profile with `"log_commands": true`; the requested target host
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `check` — `true` on a record for a command check from `aegis_check_<alias>`; omitted on records for real command calls. A check record has `decision` `PASS` when the command would be allowed and `FAIL` when it would be refused
+- `request_id_delivery` — present on the `PASS` record of an executed command for a host that sets `send_request_id`: `accepted` when the server accepted the `AEGIS_REQ` environment variable, `refused` when it did not; omitted when the request ID was not sent
 - `duration_ms`, and `exit_code` when a command exited non-zero
 - `repeated` — present only on a refusal summary record (see [Bounded refusal records](#bounded-refusal-records)); how many refused calls the record counts
 
@@ -227,6 +228,37 @@ refused call recorded in full keeps its usual fields and its `correlation_id`.
 By default the record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
 
 Gateway lifecycle events such as configuration and rule reloads are recorded separately under the `aegis-system` actor.
+
+### Sending the request ID to the server
+
+A host config can set `"send_request_id": true` (off by default) to send the
+call's `correlation_id` to the server with the SSH session as the environment
+variable `AEGIS_REQ`. Aegis uses the SSH protocol's own environment request
+before the command starts, so the command text is never changed: no prefix, no
+wrapper and no extra shell. The variable carries only the request ID — never
+the reason, the caller, a token or the host name — and the gateway does not
+offer any value that is not a plain token.
+
+The server must allow the variable in its `sshd_config`:
+
+```text
+AcceptEnv AEGIS_REQ
+```
+
+and reload its SSH service. A server that does not accept the variable answers
+the request with a refusal; the command still runs, and the audit record adds
+`"request_id_delivery": "refused"` so the record never looks accepted when it
+was not. When the server accepts the variable the record adds
+`"request_id_delivery": "accepted"`. The environment request is part of session
+setup, so it is bounded by `timeout_seconds` and by caller cancellation, and a
+command check never connects or sends it.
+
+What the variable proves, and what not: inside the command's environment it
+links what the machine did to the gateway's audit record for that call, which
+is what a log search or an `auditd` rule on `execve` needs. It does not prove
+the command came through Aegis: a person with access to the server can set
+`AEGIS_REQ` as well, and the value identifies only the request, not the caller
+or the agent's reason. Use it to correlate, not to authorize.
 
 ### Optional Copy to a Syslog Receiver
 
