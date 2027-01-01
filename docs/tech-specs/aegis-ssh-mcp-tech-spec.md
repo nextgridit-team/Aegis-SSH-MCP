@@ -152,6 +152,7 @@ delivered as an SSE `message` event on the open stream.
 |-- .github
 |   `-- workflows
 |       |-- docker-publish.yml
+|       |-- fuzz.yml
 |       `-- vulnerability-scan.yml
 |-- .gitignore
 |-- .golangci.yml
@@ -187,7 +188,9 @@ delivered as an SSE `message` event on the open stream.
 |   |   `-- logger_test.go
 |   |-- command
 |   |   |-- command.go
-|   |   `-- command_test.go
+|   |   |-- command_test.go
+|   |   |-- fuzz_test.go
+|   |   `-- shellwords_test.go
 |   |-- config
 |   |   |-- limits_test.go
 |   |   |-- loader.go
@@ -240,9 +243,13 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- engine.go
 |   |   |-- engine_test.go
 |   |   |-- firewall_profiles_test.go
+|   |   |-- fuzz_seeds_test.go
+|   |   |-- fuzz_test.go
 |   |   |-- logs_readonly_find_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
+|   |   |-- pipeline_fuzz_test.go
+|   |   |-- pipeline_oracle_test.go
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
@@ -699,6 +706,12 @@ Workflows:
   checks `gofmt`, runs `golangci-lint` with the checked-in `.golangci.yml`,
   runs `go vet`, the race tests and `govulncheck`, checks the compose file and
   builds and smoke-tests the image.
+- `.github/workflows/fuzz.yml` — the `short` job runs the three Go fuzz targets
+  for a fixed 60 seconds each on pull requests and the merge queue; the `long`
+  job runs the same targets nightly and on manual dispatch, with the per-target
+  time set by the `fuzztime` input. The `long` job refuses a `fuzztime` that is
+  not a positive Go duration or exceeds 110 minutes, because three sequential
+  runs must fit its 360-minute budget; the check runs before any fuzz step.
 - `.github/workflows/vulnerability-scan.yml` — runs `govulncheck ./...` once a
   week on `main` and on manual dispatch.
 
@@ -725,6 +738,7 @@ Important implementation detail:
 - command validation occurs before any SSH connection attempt
 - host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for SSE sessions
 - the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
+- Go fuzz targets cover `command.Parse`, the check of a parsed command against the bundled profiles, and the pipeline filters; pull requests run each for a fixed short time, and the nightly `Fuzz` workflow or a manual dispatch runs them longer
 - the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
