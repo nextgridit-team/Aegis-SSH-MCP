@@ -581,7 +581,15 @@ func (s *silentTLSReceiver) close(t *testing.T) {
 	})
 }
 
+// fullQueueCallLimit bounds one Log call made while the forwarding queue is
+// full.  The dropping path returns at once, while a queue offer that waits
+// for a free slot stays blocked until a receiver write times out
+// (forwardWriteTimeout) or forever when nothing drains the queue.
+const fullQueueCallLimit = time.Second
+
 func TestForwarderSlowReaderDropsIntoLimitedQueueWithoutBlocking(t *testing.T) {
+	logFullQueueDropsWithoutBlocking(t)
+
 	cert := loopbackCert(t)
 	receiver := startSilentTLSReceiver(t, cert.cert)
 	logger, local, forwarder := forwardedLogger(t, ForwardConfig{
@@ -591,7 +599,6 @@ func TestForwarderSlowReaderDropsIntoLimitedQueueWithoutBlocking(t *testing.T) {
 	t.Cleanup(func() { receiver.close(t) })
 	payload := strings.Repeat("x", 32*1024)
 	const total = forwardQueueSize + 200
-	start := time.Now()
 	for i := 0; i < total; i++ {
 		logger.Log(Entry{
 			CorrelationID:  fmt.Sprintf("slow-read-%03d", i),
@@ -601,9 +608,6 @@ func TestForwarderSlowReaderDropsIntoLimitedQueueWithoutBlocking(t *testing.T) {
 			Decision:       "PASS",
 			Command:        payload,
 		})
-	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("Log blocked for %s on a receiver that does not read", elapsed)
 	}
 	waitForCondition(t, "dropped records on a slow receiver", func() bool {
 		return forwarder.dropped.Load() > 0
@@ -616,6 +620,64 @@ func TestForwarderSlowReaderDropsIntoLimitedQueueWithoutBlocking(t *testing.T) {
 	}
 	if queued := len(forwarder.queue); queued > forwardQueueSize {
 		t.Fatalf("forwarding queue grew past its bound: %d", queued)
+	}
+}
+
+// logFullQueueDropsWithoutBlocking fills the forwarding queue of a stopped
+// forwarder and requires the next log call to drop at once.  Nothing drains
+// the queue, so a queue offer that waited for a free slot would never return;
+// the dropping path returns immediately and records the drop locally.
+func logFullQueueDropsWithoutBlocking(t *testing.T) {
+	t.Helper()
+	logger, local, forwarder := forwardedLogger(t, ForwardConfig{Addr: closedLoopbackAddr(t)})
+	forwarder.Stop()
+	for i := 0; i < forwardQueueSize; i++ {
+		logger.Log(Entry{
+			CorrelationID:  fmt.Sprintf("fill-%03d", i),
+			Actor:          "local-stdio",
+			ConfiguredHost: "example-host",
+			OperationClass: "uptime",
+			Decision:       "PASS",
+		})
+	}
+	if queued := len(forwarder.queue); queued != forwardQueueSize {
+		t.Fatalf("filled forwarding queue holds %d frames, want %d", queued, forwardQueueSize)
+	}
+	logReturnsWithin(t, logger)
+	if got := forwarder.dropped.Load(); got != 1 {
+		t.Fatalf("full forwarding queue recorded %d drops, want 1", got)
+	}
+	if countOperationClass(local, "uptime") != forwardQueueSize+1 {
+		t.Fatal("local log is missing records while the forwarding queue is full")
+	}
+	if countOperationClass(local, "audit_forward_drop") != 1 {
+		t.Fatal("the dropped record was not recorded in the local log")
+	}
+}
+
+// logReturnsWithin logs one record from its own goroutine and fails the test
+// when the call has not returned after fullQueueCallLimit.  The goroutine
+// keeps a blocking queue offer from hanging the test until the package
+// timeout.
+func logReturnsWithin(t *testing.T, logger *Logger) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		logger.Log(Entry{
+			CorrelationID:  "full-queue-drop",
+			Actor:          "local-stdio",
+			ConfiguredHost: "example-host",
+			OperationClass: "uptime",
+			Decision:       "PASS",
+		})
+	}()
+	timer := time.NewTimer(fullQueueCallLimit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Fatalf("Log blocked for %s with a full forwarding queue", fullQueueCallLimit)
 	}
 }
 
