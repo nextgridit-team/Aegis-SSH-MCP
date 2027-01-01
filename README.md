@@ -216,6 +216,9 @@ Starter profiles include:
 - `network-diagnostics`
 - `logs-readonly`
 - `package-readonly`
+- `linux-firewall-readonly`
+- `panos-readonly`
+- `opnsense-readonly`
 
 ### Validation happens before SSH
 
