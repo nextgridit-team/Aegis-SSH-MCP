@@ -4,9 +4,12 @@
 // rolling minute and the commands running at the moment.  Every attempt the
 // gateway accepts is recorded before the command is parsed or checked against
 // the rule profile, so a command the gateway refuses later still spends the
-// caller's budget.  An attempt over a limit is refused at once: it takes no
-// running place, never waits, adds no time to the window, and the refusal
-// names the limit and how long to wait.  State is kept only for pairs the
+// caller's budget.  An attempt over a limit is refused at once and never
+// waits, and the refusal names the limit and how long to wait.  An attempt
+// refused for the per-minute limit is not recorded at all; an attempt refused
+// for the concurrent limit is recorded in the per-minute window before the
+// running places are checked, so it still counts toward the minute budget and
+// takes no running place.  State is kept only for pairs the
 // caller has already been authorized for, so unknown callers and host names
 // cannot make the guard grow.
 package limit

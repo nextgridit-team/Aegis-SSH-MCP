@@ -98,6 +98,39 @@ func TestReleaseFreesOnePlaceAndIsIdempotent(t *testing.T) {
 	second.Release()
 }
 
+func TestConcurrencyRefusalStillCountsTowardTheMinuteBudget(t *testing.T) {
+	clock := newFakeClock()
+	g := NewGuard(clock.now)
+	req := alphaRequest(2, 1)
+
+	first, refusal := g.Acquire(req)
+	if refusal != nil {
+		t.Fatalf("first attempt refused: %+v", refusal)
+	}
+
+	ticket, refusal := g.Acquire(req)
+	if ticket != nil || refusal == nil || refusal.Limit != Concurrent {
+		t.Fatalf("second concurrent attempt = (%v, %+v), want a %s refusal", ticket, refusal, Concurrent)
+	}
+
+	first.Release()
+
+	ticket, refusal = g.Acquire(req)
+	if ticket != nil || refusal == nil || refusal.Limit != PerMinute {
+		t.Fatalf("attempt after a concurrency refusal = (%v, %+v), want a %s refusal", ticket, refusal, PerMinute)
+	}
+	if refusal.Wait != time.Minute {
+		t.Fatalf("per-minute wait after a concurrency refusal = %s, want 1m", refusal.Wait)
+	}
+
+	clock.advance(time.Minute)
+	ticket, refusal = g.Acquire(req)
+	if refusal != nil {
+		t.Fatalf("attempt after the window freed was refused: %+v", refusal)
+	}
+	ticket.Release()
+}
+
 func TestConcurrencyWaitReportsTheLongestRemainingDeadline(t *testing.T) {
 	clock := newFakeClock()
 	g := NewGuard(clock.now)
