@@ -24,7 +24,7 @@ _Objective: Configure existing infrastructure to capture the metadata without de
 |**Task**|**Implementation**|**Why (NSA Alignment)**|
 |---|---|---|
 |**SSH Configuration**|Update `/etc/ssh/sshd_config` on targets to `AcceptEnv AEGIS_REQ`.|**Zero-Bespoke-Integration:** Allows the SSH protocol to securely carry the metadata tag into the shell environment.|
-|**`auditd` Rule Updates**|Add an audit rule (e.g., `-a always,exit -F arch=b64 -S execve -k aegis_audit`) to capture process execution and the `AEGIS_REQ` variable.|**Forensics:** Bridges the semantic gap; proves _what_ the machine actually did in response to the specific request.|
+|**`auditd` Rule Updates** (done)|Add an audit rule scoped to the SSH account (e.g., `-a always,exit -F arch=b64 -S execve -F auid=<uid> -k aegis_audit`). `execve` records hold the command arguments, not the environment, so the `AEGIS_REQ` variable is **not** captured; correlate by account, login session, time window and command text instead. Setup, loading, verification and undo: [docs/auditd.md](docs/auditd.md).|**Forensics:** Bridges the semantic gap; proves _what_ the machine actually did in response to the specific request.|
 
 #### Phase 4: Validation & Hardening
 
@@ -33,4 +33,4 @@ _Objective: Verify that the security controls actually work as intended._
 |**Task**|**Implementation**|**Why (NSA Alignment)**|
 |---|---|---|
 |**Replay Simulation**|Attempt to manually replay a captured SSH command (with the same Nonce/Timestamp) against the Aegis middleware. Verify rejection.|**Verification:** Proves the anti-replay mechanism is functional.|
-|**Log Correlation Test**|Execute a command, then search the central log aggregator for the `UUID`. Confirm it appears in both the Aegis Docker log and the target's `auditd` log.|**Completeness:** Ensures full audit coverage across the entire stack.|
+|**Log Correlation Test** (done)|Execute a command, take its request ID from the answer, and find the record in the Aegis Docker log. The request ID appears **only** in the gateway log: `auditd` records command arguments, not the environment, so on the target find the matching `execve` event by account, login session, time window and command text. Procedure: [docs/auditd.md](docs/auditd.md).|**Completeness:** Ensures full audit coverage across the entire stack.|

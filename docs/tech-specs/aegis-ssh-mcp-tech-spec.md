@@ -306,6 +306,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- docs
 |   |-- FAQ.md
 |   |-- audit-forwarding.md
+|   |-- auditd.md
 |   |-- config.md
 |   |-- operations.md
 |   |-- readme-authoring.md
