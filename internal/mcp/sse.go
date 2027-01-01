@@ -259,7 +259,7 @@ func (a *AegisServer) sseHandlerForAlias(alias string) http.Handler {
 	handler := mcpserver.NewSSEServer(
 		a.mcpSrv,
 		mcpserver.WithBaseURL(cfg.BaseURL),
-		mcpserver.WithBasePath(basePath),
+		mcpserver.WithStaticBasePath(basePath),
 	)
 
 	a.mu.Lock()

@@ -33,6 +33,15 @@ Config files can be fixed host configs or dynamic profile configs. Dynamic
 profiles use the same tool-name pattern, but add a required `host` argument to
 the MCP tool schema and copy that value into a temporary execution config.
 
+Tool metadata is explicit and pinned by tests:
+
+- `initialize` advertises `capabilities.tools.listChanged: true`
+- `initialize` echoes a requested `protocolVersion` when it is a known legacy revision (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`), answers `2025-11-25` for an unknown, newer or modern (`2026-07-28` or later) requested version, and answers `2025-03-26` when the request omits `protocolVersion`
+- every tool carries annotations
+- `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
+- host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`
+- `tools/list` sends each input schema with `required` present, empty for `aegis_status`
+
 Every host tool also accepts a `reason` argument: one short sentence about the
 goal of the command. It is required by default and is listed as required in the
 MCP tool schema; a host config with `"require_reason": false` makes it optional
@@ -107,6 +116,9 @@ Implementation notes:
 - each POST re-validates that the stored token still belongs to that same host
 
 That last point matters: config changes apply to existing SSE sessions without requiring a process restart.
+
+Message POSTs return `202 Accepted` with an empty body; the JSON-RPC response is
+delivered as an SSE `message` event on the open stream.
 
 ## Repo Layout
 
@@ -281,6 +293,14 @@ If no `api_keys` are configured across the host configs, SSE startup fails inten
 Missing or invalid bearer tokens return `401 Unauthorized` with a `WWW-Authenticate: Bearer ...` challenge.
 When TLS is disabled, the server logs a warning at startup.
 
+The SSE handler applies the MCP SDK's DNS-rebinding protection with no
+allowed-hosts list configured. A request arriving over a loopback connection
+must carry a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`, with
+or without a port); any other `Host` header is answered `403 Forbidden` before
+any SSE handler runs. A same-host reverse proxy must rewrite `Host` to the
+loopback name it dials. The behaviour is pinned by
+`TestSSELoopbackHostHeaderProtectionIsPinned`.
+
 ## Package Responsibilities
 
 ### `internal/command`
@@ -413,6 +433,8 @@ Key files:
   - status tool
   - command execution handlers
   - hook registration for filtered `tools/list`
+- `tool_annotations.go`
+  - explicit MCP risk annotations for the status and host command tools
 - `sse.go`
   - HTTPS listener setup
   - per-host endpoint routing

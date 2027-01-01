@@ -15,6 +15,7 @@ func (a *AegisServer) hostTool(cfg *config.HostConfig) server.ServerTool {
 	toolOptions := []mcp.ToolOption{
 		mcp.WithDescription(a.toolDescription(cfg)),
 	}
+	toolOptions = append(toolOptions, hostToolAnnotationOptions()...)
 	if cfg.ConfigType == config.ConfigTypeDynamic {
 		toolOptions = append(toolOptions, mcp.WithString(
 			"host",

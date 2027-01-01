@@ -42,7 +42,7 @@ func openRecordingSession(t *testing.T, srv *AegisServer, id, token, alias strin
 	}
 	t.Cleanup(func() {
 		cancel()
-		srv.mcpSrv.UnregisterSession(id)
+		srv.mcpSrv.UnregisterSession(context.Background(), id)
 	})
 	return session
 }

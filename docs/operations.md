@@ -351,8 +351,34 @@ remove bind-mounted configs, keys or rules.
 
 ## Compatibility notes
 
-- **MCP protocol**: `2024-11-05`, tools capability. stdio is the default
-  transport; SSE is opt-in with `AEGIS_TRANSPORT=sse`.
+- **MCP protocol**: `initialize` negotiates the protocol version with the MCP
+  SDK default. A requested version that is a known legacy revision
+  (`2024-11-05`, `2025-03-26`, `2025-06-18` or `2025-11-25`) is echoed back.
+  An unknown, newer or modern (`2026-07-28` or later) requested version is
+  answered with the newest legacy revision, `2025-11-25`. A request that omits
+  `protocolVersion` is answered with `2025-03-26`. The gateway does not cap
+  negotiation below the SDK. Tools capability is advertised with
+  `tools.listChanged: true`. stdio is the default transport; SSE is opt-in with
+  `AEGIS_TRANSPORT=sse`.
+- **MCP tool metadata**: `tools/list` sends an `annotations` object on every
+  tool and `required` on every input schema. `aegis_status` is marked read-only
+  (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
+  `openWorldHint: false`); host command tools are marked `readOnlyHint: false`,
+  `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`.
+  Clients that compare raw tool metadata should expect those fields.
+- **SSE message responses**: POSTs to the host-scoped message endpoint return
+  `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
+  SSE `message` event on the open stream. Clients must read responses from the
+  stream rather than the POST body.
+- **SSE Host header check**: a request that arrives over a loopback connection
+  must present a loopback `Host` header (`localhost`, `127.0.0.1` or `[::1]`,
+  with or without a port). Any other `Host` header is answered
+  `403 Forbidden`. The shipped Compose file publishes the port on
+  `127.0.0.1`, so a reverse proxy on the same host that forwards the client's
+  original `Host` header is refused: configure it to rewrite `Host` to
+  `localhost` (or the loopback address it dials). Requests arriving on a
+  non-loopback address are not checked by this default, and no allowed-hosts
+  list is configured.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
   maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.

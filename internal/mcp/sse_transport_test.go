@@ -368,13 +368,17 @@ func (c *sseTestClient) dropWaiter(id int64) {
 }
 
 func (c *sseTestClient) post(ctx context.Context, body []byte) (int, string, error) {
+	return c.postWithToken(ctx, c.token, body)
+}
+
+func (c *sseTestClient) postWithToken(ctx context.Context, token string, body []byte) (int, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -391,6 +395,10 @@ func (c *sseTestClient) post(ctx context.Context, body []byte) (int, string, err
 }
 
 func (c *sseTestClient) rpc(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	return c.rpcWithToken(ctx, c.token, method, params)
+}
+
+func (c *sseTestClient) rpcWithToken(ctx context.Context, token, method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
@@ -411,7 +419,7 @@ func (c *sseTestClient) rpc(ctx context.Context, method string, params any) (jso
 		c.dropWaiter(id)
 		return nil, err
 	}
-	status, respBody, err := c.post(ctx, body)
+	status, respBody, err := c.postWithToken(ctx, token, body)
 	if err != nil {
 		c.dropWaiter(id)
 		return nil, err
@@ -597,15 +605,12 @@ func TestSSETransportEndToEnd(t *testing.T) {
 		t.Fatalf("beta host was reached from alpha session: auths=%d execs=%d", betaAuths, betaExecs)
 	}
 
-	sessionOnly := rawPost(
-		t,
-		f.client,
-		client.endpoint,
-		"",
-		[]byte(`{"jsonrpc":"2.0","id":99,"method":"tools/list"}`),
-	)
-	if sessionOnly.status != http.StatusAccepted || !strings.Contains(sessionOnly.body, "aegis_ssh_alpha-host") {
-		t.Fatalf("established session without bearer header: status=%d body=%s", sessionOnly.status, sessionOnly.body)
+	sessionOnly, err := client.rpcWithToken(ctx, "", "tools/list", map[string]any{})
+	if err != nil {
+		t.Fatalf("established session without bearer header: %v", err)
+	}
+	if !strings.Contains(string(sessionOnly), "aegis_ssh_alpha-host") {
+		t.Fatalf("established session without bearer header returned: %s", sessionOnly)
 	}
 }
 

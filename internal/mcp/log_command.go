@@ -20,11 +20,7 @@ func requestedTargetHost(cfg *config.HostConfig, req mcpsdk.CallToolRequest) str
 	if cfg == nil || cfg.ConfigType != config.ConfigTypeDynamic {
 		return ""
 	}
-	raw, ok := req.Params.Arguments["host"].(string)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(raw)
+	return strings.TrimSpace(req.GetString("host", ""))
 }
 
 // loggedCommand prepares command text for the optional audit "command" field.

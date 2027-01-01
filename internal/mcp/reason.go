@@ -27,11 +27,7 @@ func reasonToolOption(cfg *config.HostConfig) mcpsdk.ToolOption {
 // rawAgentReason extracts the caller-supplied reason argument, treating an
 // absent or non-string value as empty.
 func rawAgentReason(req mcpsdk.CallToolRequest) string {
-	raw, ok := req.Params.Arguments["reason"].(string)
-	if !ok {
-		return ""
-	}
-	return raw
+	return req.GetString("reason", "")
 }
 
 // sanitizedAgentReason applies the host's redaction patterns to the complete
