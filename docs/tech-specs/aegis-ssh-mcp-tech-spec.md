@@ -186,6 +186,11 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- sse_startup_test.go
 |   |   |-- sse_test.go
 |   |   |-- sse_transport_test.go
+|   |   |-- tool_call.go
+|   |   |-- tool_call_checks.go
+|   |   |-- tool_call_command.go
+|   |   |-- tool_call_execute.go
+|   |   |-- tool_call_handler_test.go
 |   |   |-- tool_registry.go
 |   |   `-- tool_registry_test.go
 |   |-- redact
@@ -431,8 +436,15 @@ Key files:
   - tool registration
   - config reload handling
   - status tool
-  - command execution handlers
   - hook registration for filtered `tools/list`
+- `tool_call.go`
+  - per-call state, ordered check steps and the single audit record
+- `tool_call_checks.go`
+  - caller, host, reason and target checks before parsing
+- `tool_call_command.go`
+  - command parsing, rule validation and the validated command type
+- `tool_call_execute.go`
+  - execution of the validated command and its answer
 - `tool_annotations.go`
   - explicit MCP risk annotations for the status and host command tools
 - `sse.go`
