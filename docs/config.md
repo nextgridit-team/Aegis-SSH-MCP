@@ -52,7 +52,7 @@ Important behavior:
 - a config whose managed-host identity is missing or malformed fails the whole config sync, because an unverified host must never be served even silently; fix or remove the file
 - duplicate host aliases fail the config sync
 - duplicate endpoint aliases after sanitizing also fail the config sync
-- duplicate bearer tokens across different hosts also fail the config sync
+- duplicate bearer tokens across different hosts also fail the config sync; the error names both host aliases and the token's `key:<12 hex>` label, never the token value
 
 ## Minimal Example
 
@@ -569,7 +569,7 @@ Important behavior:
 - SSE startup requires at least one configured token somewhere in the config set
 - if a host has no `api_keys`, nothing can authenticate to that host's SSE endpoint
 - every SSE request re-validates the token against the live config, so removing a token and letting the watcher reload the config revokes it immediately, including sessions that were already open
-- audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged
+- audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged, and config errors identify a token only by that label
 
 Clients must send these values as:
 
