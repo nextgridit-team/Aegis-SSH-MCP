@@ -185,15 +185,18 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
 |   |   |-- operation_class_test.go
+|   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
 |   |   |-- sse.go
 |   |   |-- sse_auth_test.go
+|   |   |-- sse_host_protection_test.go
 |   |   |-- sse_startup_test.go
 |   |   |-- sse_test.go
 |   |   |-- sse_transport_test.go
+|   |   |-- tool_annotations.go
 |   |   |-- tool_call.go
 |   |   |-- tool_call_answer.go
 |   |   |-- tool_call_answer_test.go
@@ -214,9 +217,12 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- engine_test.go
 |   |   |-- firewall_profiles_test.go
 |   |   |-- logs_readonly_find_test.go
+|   |   |-- pathguard.go
+|   |   |-- pathguard_test.go
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
+|   |   |-- service_profile_bounds_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
 |   |   |-- executor.go
@@ -366,18 +372,20 @@ Responsibilities:
 - parse rule JSON strictly, rejecting unknown fields and repeated field names
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists, rejecting empty pattern entries
+- refuse any command whose operands contain a parent-directory (`..`) path segment, for every profile, before the profile rules are checked; a value written after `=` is examined as well (see [docs/rules.md](../rules.md))
 - validate the first command's executable, arguments, and legacy full-command shapes
 - validate pipeline filter segments against the allowed filter list, options and operands
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
 
-1. executable blacklist
-2. arguments blacklist
-3. legacy full-command blacklist
-4. executable whitelist
-5. arguments whitelist
-6. legacy full-command whitelist
+1. parent-directory operand check (every profile)
+2. executable blacklist
+3. arguments blacklist
+4. legacy full-command blacklist
+5. executable whitelist
+6. arguments whitelist
+7. legacy full-command whitelist
 
 Operator note:
 
