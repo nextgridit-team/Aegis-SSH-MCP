@@ -37,7 +37,7 @@ Every host tool also accepts a `reason` argument: one short sentence about the
 goal of the command. It is required by default and is listed as required in the
 MCP tool schema; a host config with `"require_reason": false` makes it optional
 in both the schema and the handler. A missing or empty required reason, or one
-with no printable character, is refused before any connection is made. The
+with no visible character, is refused before any connection is made. The
 sanitized reason is recorded in the audit record as `agent_reason`; it never
 affects validation and is never sent to the SSH host. A config reload rebuilds
 the tool definition, so a changed `require_reason` value shows in `tools/list`.
@@ -313,7 +313,7 @@ Responsibilities:
 - serialize concurrent writes safely
 - log command and system events
 - normalize the untrusted `agent_reason` to one bounded line with no
-  non-printable character; it is stored as a claim and never used to make a
+  invisible character; it is stored as a claim and never used to make a
   decision
 
 ### `internal/mcp`

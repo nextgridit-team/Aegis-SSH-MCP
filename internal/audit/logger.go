@@ -22,7 +22,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 // Entry is the canonical audit record.  Request-scoped entries always carry a
@@ -141,21 +140,25 @@ func Reason(reason string) string {
 }
 
 // AgentReason normalizes a caller-supplied reason for the audit record.  It
-// is untrusted text: every rune that is not printable (control characters,
+// is untrusted text: every rune with no visible glyph (control characters,
 // line breaks, Unicode format characters such as zero-width space and bidi
-// overrides, and other separators) is collapsed to a space, white space runs
-// are normalized, and the result is capped at maxReasonLength characters.  A
-// reason with no printable character normalizes to the empty string.  The
-// value is only a recorded claim; it never affects command validation or
-// execution.
+// overrides, variation selectors, fillers and other separators) and every
+// combining mark that does not follow a base character is collapsed to a
+// space, white space runs are normalized, and the result is capped at
+// maxReasonLength characters.  A reason with no visible character normalizes
+// to the empty string.  The value is only a recorded claim; it never affects
+// command validation or execution.
 func AgentReason(reason string) string {
 	var b strings.Builder
 	visible := 0
 	pendingSpace := false
+	canAttach := false
 
 	for _, r := range reason {
-		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+		mark := isAttachingMark(r)
+		if isInvisibleRune(r) || (mark && !canAttach) {
 			pendingSpace = b.Len() > 0
+			canAttach = false
 			continue
 		}
 		if pendingSpace {
@@ -171,6 +174,9 @@ func AgentReason(reason string) string {
 		}
 		b.WriteRune(r)
 		visible++
+		if !mark {
+			canAttach = true
+		}
 	}
 	return strings.TrimRight(b.String(), " ")
 }
