@@ -458,10 +458,10 @@ Default:
 
 This bounds how many commands one caller key may send for this host within a
 rolling minute. Every attempt that passes the caller and host checks counts,
-including a command the parser or the rule profile refuses, so a caller cannot
-try rule patterns without limit. A command over the limit is refused at once:
-it does not wait in a queue. The refusal and its audit record name the limit and
-say how many seconds to wait.
+including a command the parser or the rule profile refuses and a call to the
+host's check tool, so a caller cannot try rule patterns without limit. A
+command over the limit is refused at once: it does not wait in a queue. The
+refusal and its audit record name the limit and say how many seconds to wait.
 
 Behavior:
 
@@ -503,6 +503,8 @@ Behavior:
 - counted the same way as `max_commands_per_minute`: per host config and caller
   key, and kept across a configuration reload, including the places of commands
   that are still running
+- a call to the host's check tool is subject to the same limit and holds a
+  running place only while the check itself runs
 - a running command keeps its place until it ends, and returns it on every
   path: a normal answer, an execution error, a caller cancellation and reaching
   `command_timeout_seconds`

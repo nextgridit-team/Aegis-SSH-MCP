@@ -55,7 +55,8 @@ the tool definition, so a changed `require_reason` value shows in `tools/list`.
 The check tool takes the same arguments and applies the same reason rule.
 
 The check tool and the command tool share one ordered check chain, so the
-parser, the rule profile and the caller authorization are the same code in both.
+parser, the rule profile, the command limits and the caller authorization are
+the same code in both.
 A check answers `AEGIS ALLOWED - ...` or the same `AEGIS BLOCKED - <reason>`
 refusal a real call gives, never listing the profile's patterns. It never opens
 an SSH connection, resolves a name or runs a command; a dynamic profile also
