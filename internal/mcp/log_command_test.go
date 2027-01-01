@@ -381,15 +381,15 @@ func TestLogCommandsWarnsWithoutRedactionAtStartAndAfterReload(t *testing.T) {
 	}
 
 	updateAlphaHostConfig(t, h.server.configsDir, func(cfg map[string]any) {
-		cfg["redaction_patterns"] = []any{}
+		cfg["redaction_enabled"] = false
 	})
-	emptyPatternsOutput := captureStderr(t, func() {
+	redactionOffOutput := captureStderr(t, func() {
 		if err := h.server.syncConfigs(); err != nil {
 			t.Fatalf("resync configs: %v", err)
 		}
 	})
-	if !strings.Contains(emptyPatternsOutput, `host "alpha-host"`) {
-		t.Fatalf("expected a warning when redaction is enabled without patterns, got %q", emptyPatternsOutput)
+	if !strings.Contains(redactionOffOutput, `host "alpha-host"`) {
+		t.Fatalf("expected a warning when redaction is turned off, got %q", redactionOffOutput)
 	}
 }
 
