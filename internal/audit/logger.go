@@ -45,6 +45,11 @@ type Entry struct {
 	OperationClass string `json:"operation_class"`
 	// Decision is one of: PASS | FAIL | ERROR | CANCELLED | SYSTEM.
 	Decision string `json:"decision"`
+	// Check is true when the record describes a command check: a call that
+	// only asked whether a command would be allowed and never ran it.  For a
+	// check record Decision is PASS when the command would be allowed and
+	// FAIL when it would be refused.
+	Check bool `json:"check,omitempty"`
 	// Reason is a short, non-sensitive explanation for a non-PASS decision.
 	Reason string `json:"reason,omitempty"`
 	// AgentReason is the caller-supplied claim explaining why the command was
