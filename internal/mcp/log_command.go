@@ -37,7 +37,19 @@ func loggedCommand(text string, cfg *config.HostConfig) string {
 // loggedTargetHost prepares the requested target host of a dynamic profile
 // for the optional audit "target_host" field while log_commands is on.
 func loggedTargetHost(host string, cfg *config.HostConfig) string {
-	if cfg == nil || !cfg.LogCommands || cfg.ConfigType != config.ConfigTypeDynamic || host == "" {
+	if cfg == nil || !cfg.LogCommands {
+		return ""
+	}
+	return requestTargetHost(host, cfg)
+}
+
+// requestTargetHost prepares the caller-named target host of a dynamic
+// profile for a filed rule request's audit record.  Rule request records
+// always carry the target host of a dynamic profile, whether or not
+// log_commands is enabled, so the deciding person can see which host the
+// request concerns.  A fixed host config has no separate target host.
+func requestTargetHost(host string, cfg *config.HostConfig) string {
+	if cfg == nil || cfg.ConfigType != config.ConfigTypeDynamic || host == "" {
 		return ""
 	}
 	return prepareLoggedText(host, cfg, audit.NormalizeTargetHost, audit.TargetHost)

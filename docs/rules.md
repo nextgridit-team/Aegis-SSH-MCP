@@ -96,6 +96,22 @@ Before Aegis runs any SSH command, it does this:
 
 If any check fails, SSH is never attempted.
 
+## Requesting a Rule for a Refused Command
+
+Each host config exposes a per-host request tool named `aegis_request_<alias>` beside the command tool `aegis_ssh_<alias>` and the check tool `aegis_check_<alias>`. It takes the same `command` (and `reason`, and `host` for a dynamic profile) arguments and lets an agent file a request when a command is refused because it matches no allow-list entry.
+
+Only an allow-list refusal can be requested:
+
+- A command that matched a blacklist entry, failed the parent-directory operand check, was refused by a pipeline filter rule, could not be parsed, is a piped command, or is already allowed is answered with a refusal and no request is filed. A piped command is refused with `AEGIS BLOCKED - piped commands cannot be requested; request the first command by itself`: the derived rule is one anchored pattern, while a full-command whitelist matches only the first pipeline segment, so approving a rule for a piped command would admit more than the requested command. The first command by itself is still an allow-list miss and can be requested.
+- The gateway parses the command and derives the proposed rule itself. The agent never supplies a rule or a pattern. The derived rule is the executable and literal arguments of the single command, with every regular-expression character quoted and anchored at both ends (`^...$`), the strictest pattern that admits only that command.
+- A filed request gets a random 128-bit identifier and is stored in a bounded pending list for that host: at most 64 pending requests per host. Filing the same normalized command for the same target host again while its request is pending returns the existing request ID and adds no entry; for a dynamic profile a different caller-named target host is a separate request. When the list is full, a new request is refused and no entry is added; existing pending requests stay. A normalized command longer than 1000 characters is refused as too long to request; the bound applies to the normalized text that is stored.
+- A dynamic profile requires the caller-named target host to have a pinned host key in `pinned_hosts`; a request naming an unpinned target is refused with the same local lookup the check tool uses and no request is filed.
+- Pending requests are kept in memory for the process lifetime; removing a host from the configuration drops its pending requests. A rule request call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the request call runs.
+- The answer names only the request ID (`AEGIS REQUEST FILED - request id: <id>`): no pattern of the profile, no neighbouring commands and nothing about the deciding person. On a host with `stealth_mode` enabled the request tool is not offered at all, and a direct call is refused without inspecting the command.
+- Every filed request writes an audit record with the caller, the configured host, the requested command, the derived rule and the request ID. For a dynamic profile it also carries `target_host` with the caller-named target host, whether or not `log_commands` is enabled.
+
+The approval target is a rule in the profile, not a one-time exception: once a request is approved and the rule is added to the profile, later calls go through the normal engine and no path around it is added. Approval authority stays with whoever operates the gateway, the same person who could edit the profile by hand. The request flow adds no notification channel and no new network surface. Profile evolution under human supervision is part of the product's scope. See [docs/security.md](security.md#requesting-a-rule-for-a-refused-command) for the trust model.
+
 ## Rule File Format
 
 A rule file looks like this:

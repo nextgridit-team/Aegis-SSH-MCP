@@ -22,10 +22,10 @@ func TestCheckToolIsListedForItsHostCaller(t *testing.T) {
 
 	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
 
-	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_check_alpha-host,aegis_ssh_alpha-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-alpha", "alpha-host"); got != "aegis_check_alpha-host,aegis_request_alpha-host,aegis_ssh_alpha-host,aegis_status" {
 		t.Fatalf("unexpected alpha tool list: %q", got)
 	}
-	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_check_beta-host,aegis_ssh_beta-host,aegis_status" {
+	if got := visibleToolNames(t, h.server, "token-beta", "beta-host"); got != "aegis_check_beta-host,aegis_request_beta-host,aegis_ssh_beta-host,aegis_status" {
 		t.Fatalf("unexpected beta tool list: %q", got)
 	}
 }
