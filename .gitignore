@@ -12,3 +12,5 @@ certs/*
 !certs/.gitkeep
 
 docs/readme-guidelines-audit.md
+__pycache__/
+*.pyc

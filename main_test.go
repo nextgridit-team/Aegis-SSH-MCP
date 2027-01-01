@@ -118,3 +118,68 @@ func TestNewAuditLoggerRejectsInvalidForwardingSettings(t *testing.T) {
 		t.Fatal("expected an invalid boolean setting error")
 	}
 }
+
+func TestRunFirstStartIsOffByDefault(t *testing.T) {
+	t.Setenv("AEGIS_SETUP", "")
+	root := t.TempDir()
+	configsDir := filepath.Join(root, "configs")
+	rulesDir := filepath.Join(root, "rules")
+	if err := os.MkdirAll(rulesDir, 0o700); err != nil {
+		t.Fatalf("mkdir rules: %v", err)
+	}
+	if err := runFirstStart(configsDir, rulesDir); err != nil {
+		t.Fatalf("runFirstStart: %v", err)
+	}
+	if _, err := os.Stat(configsDir); !os.IsNotExist(err) {
+		t.Fatalf("setup ran without AEGIS_SETUP: %v", err)
+	}
+}
+
+func TestRunFirstStartRejectsInvalidSetupBool(t *testing.T) {
+	t.Setenv("AEGIS_SETUP", "sometimes")
+	if err := runFirstStart(t.TempDir(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "AEGIS_SETUP") {
+		t.Fatalf("runFirstStart error = %v, want invalid AEGIS_SETUP error", err)
+	}
+}
+
+func TestRunFirstStartCreatesFirstHostFromEnvironment(t *testing.T) {
+	root := t.TempDir()
+	configsDir := filepath.Join(root, "configs")
+	rulesDir := filepath.Join(root, "rules")
+	if err := os.MkdirAll(rulesDir, 0o700); err != nil {
+		t.Fatalf("mkdir rules: %v", err)
+	}
+	profile := filepath.Join(rulesDir, "readonly-safe.json")
+	if err := os.WriteFile(profile, []byte(`{"profile_name":"readonly-safe"}`), 0o600); err != nil {
+		t.Fatalf("write profile: %v", err)
+	}
+	keysDir := filepath.Join(root, "keys")
+	certFile := filepath.Join(root, "certs", "tls.crt")
+	keyFile := filepath.Join(root, "certs", "tls.key")
+	settings := map[string]string{
+		"AEGIS_SETUP":                  "true",
+		"AEGIS_SETUP_HOST_NAME":        "web-01",
+		"AEGIS_SETUP_HOST_ADDRESS":     "192.0.2.10",
+		"AEGIS_SETUP_SSH_PORT":         "22",
+		"AEGIS_SETUP_SSH_USER":         "ops",
+		"AEGIS_SETUP_HOST_FINGERPRINT": "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+		"AEGIS_SETUP_PROFILE":          "readonly-safe",
+		"AEGIS_KEYS_DIR":               keysDir,
+		"AEGIS_SSE_BASE_URL":           "https://192.0.2.10:8443",
+		"AEGIS_SSE_TLS_CERT_FILE":      certFile,
+		"AEGIS_SSE_TLS_KEY_FILE":       keyFile,
+		"AEGIS_SSE_DISABLE_TLS":        "false",
+	}
+	for key, value := range settings {
+		t.Setenv(key, value)
+	}
+	if err := runFirstStart(configsDir, rulesDir); err != nil {
+		t.Fatalf("runFirstStart: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(configsDir, "web-01.json")); err != nil {
+		t.Fatalf("host config was not created: %v", err)
+	}
+	if _, err := os.Stat(certFile); err != nil {
+		t.Fatalf("TLS certificate was not created: %v", err)
+	}
+}

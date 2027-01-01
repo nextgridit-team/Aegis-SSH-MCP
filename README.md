@@ -295,6 +295,7 @@ need no extra setting.
 The README is meant to help you understand and try Aegis quickly. The deeper docs are here:
 
 - [`docs/operations.md`](docs/operations.md): one-line install, all installer options, manual install, upgrade, rollback, backup and removal
+- [`docs/unraid.md`](docs/unraid.md): Unraid Community Apps template, first-start setup and the home-network connection guide
 - [`docs/security.md`](docs/security.md): threat model, validation logic, pipeline handling, container hardening, and SSH session behavior
 - [`docs/audit-forwarding.md`](docs/audit-forwarding.md): optional copy of every audit record to a syslog receiver over TLS
 - [`docs/config.md`](docs/config.md): host config fields, hot reload behavior, aliases, API keys, and key paths

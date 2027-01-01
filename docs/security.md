@@ -372,6 +372,8 @@ chmod 600 configs/*.json
 chmod 600 keys/* 2>/dev/null || true
 ```
 
+The optional first-start setup (`AEGIS_SETUP`) creates the host config and SSH key as `0600` and its directories as `0700` under the container user, and never replaces a file that already exists; see [operations.md](operations.md#first-start-from-container-settings).
+
 Verify the modes on the host:
 
 ```bash

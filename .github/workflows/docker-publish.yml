@@ -41,6 +41,8 @@ jobs:
           "$(go env GOPATH)/bin/golangci-lint" run ./...
       - name: ShellCheck the install script
         run: shellcheck install.sh
+      - name: Check the Unraid template
+        run: python3 tests/unraid_template_test.py
       - name: Vet and test the Go module
         working-directory: .
         run: |
@@ -60,6 +62,8 @@ jobs:
           printf '%s\n' "$rendered" | grep -F "image: ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}"
       - name: Build the runtime image
         run: docker build --build-arg "AEGIS_VERSION=sha-${GITHUB_SHA}" --tag mcp-check .
+      - name: Start the Unraid template container with a throwaway SSH server
+        run: python3 tests/unraid-template.py mcp-check
       - name: Install with the script and a throwaway SSH server
         env:
           AEGIS_E2E_FILE_REF: ${{ github.sha }}
