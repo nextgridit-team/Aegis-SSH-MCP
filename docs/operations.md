@@ -399,8 +399,14 @@ remove bind-mounted configs, keys or rules.
   real command calls are unchanged and omit the field. The PASS record of an
   executed command for a host that sets `send_request_id` also carries
   `request_id_delivery` (`accepted` or `refused`); records for other calls omit
-  the field. Update log parsers before upgrading a deployment that reads those
-  fields.
+  the field. Refused calls are now recorded individually up to a small budget
+  per caller and configured host in each one-minute window; further refused
+  calls in that window are counted into summary records carrying `repeated`
+  and no `correlation_id`, with the reason `refused calls counted without an
+  individual record`. Parsers that count refused calls should add the
+  `repeated` value of a summary record and accept a record without
+  `correlation_id`. Update log parsers before upgrading a deployment that
+  reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a
   small `/tmp` tmpfs.

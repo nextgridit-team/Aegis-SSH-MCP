@@ -66,6 +66,18 @@ with `decision` `PASS` when the command would be allowed or `FAIL` when it
 would be refused. An allowed check is not a permit: the command tool checks the
 command again in full before it runs.
 
+Refused calls, including refused checks, are recorded individually up to a
+small budget per caller actor and configured host alias in each one-minute
+window (10 records). Further refused calls for that pair in the window are
+counted instead of written out one by one: the gateway writes a summary record
+when the count held back reaches 1, 2, 4, 8 and so on, with `decision` `FAIL`,
+`operation_class` `unclassified`, `reason` `refused calls counted without an
+individual record`, `repeated` holding the counted refused calls, `check: true`
+for counted refused checks, and no `correlation_id`. A window end or server
+stop writes the count still held back as one summary record. Records for
+`PASS`, `ERROR`, `CANCELLED` and gateway lifecycle events are written in full
+as before.
+
 Every host tool answer carries the call's random 128-bit `correlation_id` in
 `structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
 to the audit record, for successful, refused and failed calls alike. A client
@@ -214,6 +226,8 @@ delivered as an SSE `message` event on the open stream.
 |   |-- mcp
 |   |   |-- access.go
 |   |   |-- access_test.go
+|   |   |-- audit_refusals.go
+|   |   |-- audit_refusals_test.go
 |   |   |-- audit_reason_test.go
 |   |   |-- check_tool_test.go
 |   |   |-- isolation_test.go
@@ -484,6 +498,7 @@ Responsibilities:
 - watch config and rule directories
 - enforce one-host-per-endpoint behavior for SSE sessions
 - start stdio or HTTPS SSE serving
+- write each call's audit record and bound the refusal records one caller can add for one host
 
 Key files:
 
@@ -492,6 +507,13 @@ Key files:
   - host access index building
   - host-scoped access context helpers
   - alias visibility helpers
+- `audit_refusals.go`
+  - the audit write path: ordinary records pass through, refused calls are
+    recorded individually up to a per-caller, per-host budget in a one-minute
+    window, and further refusals are counted into summary records carrying
+    `repeated`
+  - the count still held back is written at a window end and when the server
+    stops
 - `reason.go`
   - `reason` argument schema option and refusal message
   - untrusted reason extraction, normalization and host redaction
@@ -737,6 +759,7 @@ Important implementation detail:
 - Go fuzz targets cover `command.Parse`, the check of a parsed command against the bundled profiles, and the pipeline filters; pull requests run each for a fixed short time, and the nightly `Fuzz` workflow or a manual dispatch runs them longer
 - the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
 - `send_request_id` is off by default and sends only the call's random correlation ID as `AEGIS_REQ` through the SSH protocol's env request; the command text, the caller, the token and the agent reason never enter the environment, a value that is not a plain token is not offered, and a server refusal leaves the command running with `request_id_delivery: refused` in the audit record so a record never claims an acceptance the server did not give
+- refused calls are recorded individually up to a budget of 10 records per caller actor and configured host alias in each one-minute window; further refusals for that pair are counted into summary records carrying `repeated` and no `correlation_id`, written when the held-back count reaches 1, 2, 4, 8 and so on, at a window end and when the server stops
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
