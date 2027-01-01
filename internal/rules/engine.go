@@ -1,3 +1,5 @@
+// Package rules loads command rule profiles and validates parsed commands
+// against the selected profile.
 package rules
 
 import (
@@ -209,6 +211,10 @@ func (e *Engine) Validate(profileName string, cmd *command.Parsed) ValidationRes
 			Passed: false,
 			Reason: fmt.Sprintf("unknown rule profile %q - check the rules directory", profileName),
 		}
+	}
+
+	if result := validatePathOperands(cmd); !result.Passed {
+		return result
 	}
 
 	first := commandView{

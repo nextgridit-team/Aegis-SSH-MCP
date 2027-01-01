@@ -250,6 +250,20 @@ Important behavior:
 - If a whitelist section exists and nothing matches, the command is blocked.
 - Within a whitelist layer, an empty or omitted array adds no restriction from that layer.
 - A profile must contain at least one non-empty whitelist array unless it sets `allow_all_commands` to `true`.
+- Whitelist patterns must match the complete value, so they start with `^` and end with `$`. List the operands a command may take inside the pattern; do not stop a pattern after the command name.
+- Any command argument that contains a `..` path segment is refused for every profile before the profile rules are checked. This includes a value written after `=`. Use an absolute path without parent-directory segments instead.
+
+## Pattern Anchoring and Path Arguments
+
+Every bundled profile uses whitelist patterns anchored at both ends. Each pattern names the subcommand, options, and operands it accepts:
+
+- A command that takes no arguments ends at `$`, for example `^whoami$`.
+- A command with flags or operands lists them in the pattern, for example `^df(\\s+.*)?$` or `^ls(?: -[A-Za-z]+)* /var/log(?:/\\S*)?$`.
+- A single-path command lists one path operand, for example `^cat\\s+/var/log/\\S+$`. Extra operands are refused.
+- `hostname` accepts only read-only options, not a new name; `date` accepts only display options; `ip` accepts only read-only `show`, `list`, and `get` forms. In the Linux, Proxmox, systemd and log profiles, `journalctl` accepts only the selectors and output options named in its pattern, and `ls` accepts short flags and paths under `/var/log`.
+- In `logs-readonly`, `find` runs only under `/var/log` with `-maxdepth N` followed by the allowed predicates `-name`, `-iname`, `-path`, `-ipath`, `-type`, `-mtime`, `-mmin`, `-size`, `-user`, `-group`, `-perm`, `-empty`, `-print`, and `-print0`, with no further path operands. A `-name` or `-iname` value with a space can be written as one quoted word (for example `-name 'auth log'` or `-name "a 'quoted' log"`); the value carries no `/`. `grep` and `zgrep` accept short option flags and one search term before the required `/var/log` path, and refuse pattern-file options. A multi-word search term is one quoted word, for example `grep "connection refused" /var/log/syslog` or `grep "user's login" /var/log/syslog`; a search term cannot begin with `-`, and any further operand before the `/var/log` path is refused.
+
+If a host previously ran a command with extra operands, an option form outside the pattern, or a relative path containing `..`, the profile now refuses it. Use the exact documented operands and an absolute path under the allowed directory.
 
 ## What the Rules Match Against
 
@@ -275,7 +289,7 @@ The safest pattern is:
 
 1. Use `executable_whitelist_regex` to keep the allowed executable set small.
 2. Use `arguments_whitelist_regex` to limit flags or subcommands.
-3. Use `whitelist_regex` when you need to constrain the full command shape.
+3. Use `whitelist_regex` when you need to constrain the full command shape; anchor every allow pattern at both ends and name each operand it permits.
 4. Use blacklists to catch broad escape hatches and shell operators.
 
 ## Example Profiles
@@ -292,10 +306,10 @@ The safest pattern is:
     "^df$"
   ],
   "whitelist_regex": [
-    "^hostname(\\s|$)",
-    "^whoami(\\s|$)",
-    "^uname(\\s|$)",
-    "^df(\\s|$)"
+    "^hostname$",
+    "^whoami$",
+    "^uname(\\s+--?[A-Za-z][A-Za-z0-9-]*)*$",
+    "^df(\\s+.*)?$"
   ],
   "blacklist_regex": [
     ";",
@@ -316,8 +330,8 @@ The safest pattern is:
     "^docker$"
   ],
   "whitelist_regex": [
-    "^docker\\s+(ps|images|inspect|logs)(\\s|$)",
-    "^docker\\s+compose\\s+(ps|logs|config)(\\s|$)"
+    "^docker\\s+(ps|images|inspect|logs)(\\s+.*)?$",
+    "^docker\\s+compose\\s+(ps|logs|config)(\\s+.*)?$"
   ],
   "arguments_blacklist_regex": [
     "(^|\\s)--privileged(\\s|$)",
@@ -350,13 +364,34 @@ Better:
 
 ```json
 "whitelist_regex": [
-  "^docker\\s+(ps|images|inspect|logs)(\\s|$)"
+  "^docker\\s+(ps|images|inspect|logs)(\\s+.*)?$"
 ]
 ```
 
 ### Leaving an allow pattern open at the end
 
 An allow pattern with an open tail or without an end anchor accepts operands you did not name. Anchor the pattern at both ends and list the options and path forms the command may use, as the bundled profiles do for log queries, directory listings and inventory queries.
+
+Bad:
+
+```json
+"whitelist_regex": [
+  "^ls(\\s|$)"
+]
+```
+
+This matches only the start of the command and accepts any trailing text.
+
+Better:
+
+```json
+"whitelist_regex": [
+  "^ls(?: -[A-Za-z]+)* /var/log(?:/\\S*)?$",
+  "^whoami$"
+]
+```
+
+The first pattern names the trailing operands it allows; the second allows no operands at all.
 
 ### Forgetting that regexes are exact patterns
 
