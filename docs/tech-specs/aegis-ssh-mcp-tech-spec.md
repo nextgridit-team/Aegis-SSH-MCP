@@ -314,6 +314,7 @@ delivered as an SSE `message` event on the open stream.
 |   `-- ubuntu-readonly.json
 |-- scripts
 |   `-- verify-image.sh
+|-- tech_spec_layout_test.go
 |-- tests
 |   |-- install_script_e2e.py
 |   |-- install_script_test.go
