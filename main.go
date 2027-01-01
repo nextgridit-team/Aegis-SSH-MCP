@@ -26,7 +26,10 @@ const bannerFormat = `
 func main() {
 	_, _ = fmt.Fprintf(os.Stderr, bannerFormat, version.Version)
 
-	logger := audit.New()
+	logger, err := newAuditLogger()
+	if err != nil {
+		log.Fatalf("[AEGIS] Fatal: failed to configure the audit log: %v", err)
+	}
 	configsDir := resolveDir("AEGIS_CONFIGS_DIR", "configs", "/configs")
 	rulesDir := resolveDir("AEGIS_RULES_DIR", "rules", "/rules")
 
@@ -95,6 +98,26 @@ func resolveDir(key, localFallback, containerFallback string) string {
 		return localFallback
 	}
 	return containerFallback
+}
+
+// newAuditLogger builds the process audit logger and attaches the optional
+// syslog copy configured in the environment.  An invalid setting fails
+// startup instead of silently dropping the copy.
+func newAuditLogger() (*audit.Logger, error) {
+	logger := audit.New()
+	forwardCfg, err := audit.LoadForwardConfig(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	if forwardCfg.Addr == "" {
+		return logger, nil
+	}
+	forwarder, err := audit.NewForwarder(forwardCfg)
+	if err != nil {
+		return nil, err
+	}
+	logger.AttachForwarder(forwarder)
+	return logger, nil
 }
 
 func envOrDefault(key, fallback string) string {

@@ -75,3 +75,27 @@ func TestResolveDirPrefersEnvironment(t *testing.T) {
 		t.Fatalf("resolveDir = %q, want environment value", got)
 	}
 }
+
+func TestNewAuditLoggerKeepsForwardingOffByDefault(t *testing.T) {
+	t.Setenv("AEGIS_AUDIT_SYSLOG_ADDR", "")
+	t.Setenv("AEGIS_AUDIT_SYSLOG_PLAIN", "")
+	t.Setenv("AEGIS_AUDIT_SYSLOG_CA_FILE", "")
+
+	logger, err := newAuditLogger()
+	if err != nil {
+		t.Fatalf("default audit logger failed: %v", err)
+	}
+	if logger == nil {
+		t.Fatal("expected a logger")
+	}
+}
+
+func TestNewAuditLoggerRejectsInvalidForwardingSettings(t *testing.T) {
+	t.Setenv("AEGIS_AUDIT_SYSLOG_ADDR", "receiver.example.com:6514")
+	t.Setenv("AEGIS_AUDIT_SYSLOG_PLAIN", "sometimes")
+	t.Setenv("AEGIS_AUDIT_SYSLOG_CA_FILE", "")
+
+	if _, err := newAuditLogger(); err == nil {
+		t.Fatal("expected an invalid boolean setting error")
+	}
+}

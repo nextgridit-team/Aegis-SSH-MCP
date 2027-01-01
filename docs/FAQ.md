@@ -148,6 +148,14 @@ record has no record of its own, so its request ID appears only in the answer.
 
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
 
+An optional copy of every audit record can be sent to a syslog receiver (RFC
+5424) over TLS. It is off by default; set `AEGIS_AUDIT_SYSLOG_ADDR` (and
+optionally `AEGIS_AUDIT_SYSLOG_CA_FILE`) in `.env`. The receiver certificate is
+always verified, plain TCP is allowed only to a receiver on the same machine,
+and a slow or unreachable receiver never blocks a command. See
+[docs/audit-forwarding.md](audit-forwarding.md) for the settings, behaviour and
+an rsyslog example.
+
 ## Can agents exfiltrate secrets?
 
 Aegis reduces that risk, but it does not eliminate it automatically.
