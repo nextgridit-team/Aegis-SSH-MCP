@@ -149,6 +149,18 @@ func TestMissingOrEmptyReasonIsRefusedBeforeConnection(t *testing.T) {
 		{"command": "uptime", "reason": "\u2060"},
 		{"command": "uptime", "reason": "\u202e"},
 		{"command": "uptime", "reason": " \u200b \u202e\u2069 "},
+		{"command": "uptime", "reason": "\ufe0f"},
+		{"command": "uptime", "reason": "\U000e0100"},
+		{"command": "uptime", "reason": "\u0301"},
+		{"command": "uptime", "reason": "\u093e"},
+		{"command": "uptime", "reason": "\u034f"},
+		{"command": "uptime", "reason": "\u115f"},
+		{"command": "uptime", "reason": "\u3164"},
+		{"command": "uptime", "reason": "\uffa0"},
+		{"command": "uptime", "reason": "\u2800"},
+		{"command": "uptime", "reason": "\U00013441"},
+		{"command": "uptime", "reason": "\U0001d159"},
+		{"command": "uptime", "reason": " \u0301 \ufe0f \u3164 "},
 	}
 	for _, args := range cases {
 		res := callHostTool(t, handler, ctxAlpha, args)
@@ -262,6 +274,46 @@ func TestAgentReasonIsSanitizedAndRedactedInAudit(t *testing.T) {
 	forged := agentReasonField(t, entries[3])
 	if strings.Contains(forged, "\n") || !strings.Contains(forged, `"decision":"PASS"`) {
 		t.Fatalf("unexpected forged-record normalization: %q", forged)
+	}
+}
+
+func TestAgentReasonRedactsCompleteTextBeforeLengthLimit(t *testing.T) {
+	const secret = "SYNTHETIC-REASON-SECRET-7f3a"
+	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+	updateAlphaHostConfig(t, h.server.configsDir, func(cfg map[string]any) {
+		cfg["redaction_enabled"] = true
+		cfg["redaction_patterns"] = []any{`secret=[A-Za-z0-9-]+:[a-z]+`}
+	})
+	if err := h.server.syncConfigs(); err != nil {
+		t.Fatalf("resync configs: %v", err)
+	}
+
+	ctxAlpha := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+	reason := "check " + strings.Repeat("a", 280) + " secret=" + secret + ":done"
+	res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctxAlpha, map[string]any{
+		"command": "uptime",
+		"reason":  reason,
+	})
+	if res.IsError {
+		t.Fatalf("allowed command was refused: %+v", res)
+	}
+
+	logged := h.audit.String()
+	for _, fragment := range []string{"SYNTH", "secret=", secret} {
+		if strings.Contains(logged, fragment) {
+			t.Fatalf("audit output leaked reason secret fragment %q across the length limit: %s", fragment, logged)
+		}
+	}
+	entries := decodeAudit(t, h.audit)
+	if len(entries) != 1 {
+		t.Fatalf("expected one audit entry, got %d: %s", len(entries), logged)
+	}
+	loggedReason := agentReasonField(t, entries[0])
+	if !strings.Contains(loggedReason, "[REDACTED]") {
+		t.Fatalf("expected redaction marker in agent_reason: %q", loggedReason)
+	}
+	if len([]rune(loggedReason)) > 300 {
+		t.Fatalf("agent_reason has %d characters, want at most 300", len([]rune(loggedReason)))
 	}
 }
 
@@ -393,5 +445,41 @@ func TestSanitizedAgentReasonOmitsReasonWhenRedactionFails(t *testing.T) {
 
 	if got := sanitizedAgentReason("check the backup because secret="+secret, cfg); got != "" {
 		t.Fatalf("expected the reason to be omitted when redaction fails, got %q", got)
+	}
+}
+
+func TestAgentReasonRedactsCompleteNormalizedText(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-BEARER-REASON-SECRET-4h7c"
+	cfg := &config.HostConfig{
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`(?i)bearer[[:space:]]+[^[:space:]]+`},
+	}
+	raw := "auth bearer\u200b" + secret + " now"
+	got := sanitizedAgentReason(raw, cfg)
+	if strings.Contains(got, secret) {
+		t.Fatalf("redaction missed the synthetic secret: %q", got)
+	}
+	if got != "auth [REDACTED] now" {
+		t.Fatalf("unexpected redacted reason: %q", got)
+	}
+}
+
+func TestAgentReasonRedactsSpellingAcrossLineBreak(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-LINE-REASON-SECRET-6p2x"
+	cfg := &config.HostConfig{
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`token=\n\S+`},
+	}
+	raw := "check token=\n" + secret + " now"
+	got := sanitizedAgentReason(raw, cfg)
+	if strings.Contains(got, secret) {
+		t.Fatalf("redaction missed the synthetic secret: %q", got)
+	}
+	if got != "check [REDACTED] now" {
+		t.Fatalf("unexpected redacted reason: %q", got)
 	}
 }

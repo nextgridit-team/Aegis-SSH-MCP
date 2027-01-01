@@ -90,6 +90,7 @@ process argument list or a log.
 | :--- | :--- |
 | `--dir <folder>` | Install folder (default `~/aegis-ssh-mcp`). |
 | `--version <tag>` | Image tag to install: `latest` (default) or a published tag such as `v1.2.3` or `sha-<commit>`. |
+| `--file-ref <ref>` | Download `docker-compose.yml` and the bundled rule profiles from this branch, tag or commit instead of the ref that matches the image tag. The image still comes from `--version`. |
 | `--port <port>` | Host port for MCP over SSE, published on `127.0.0.1` only (default `8443`). |
 | `--host-name <name>` | Short host alias: 1 to 32 lowercase letters, digits or hyphens. |
 | `--host <address>` | Hostname or IP address of the host. |
@@ -125,6 +126,14 @@ moved into place only after every download is complete and validated, so a
 download that stops halfway runs nothing. A failed installation says how to
 continue, and cleanup removes only temporary files and a folder this run
 created.
+
+`--file-ref <ref>` downloads those files from one branch, tag or commit
+instead of the release matching the image tag, while the image still comes
+from `--version`. It exists for installing a pre-release branch before its
+files are on `main`. A run that downloads nothing refuses it: `--add-host`
+uses the rule profiles already installed, and an installation pinned to an
+image digest keeps its Compose file and rule profiles until `--version <tag>`
+moves it to a published tag.
 
 ### Adding another host
 
@@ -383,6 +392,32 @@ remove bind-mounted configs, keys or rules.
 - **Architecture**: multi-arch images for `linux/amd64` and `linux/arm64`.
 - **Rollback**: digest-pinned rollback is supported for the image. Config
   rollback is a separate operation; see backup/restore above.
+
+## Version of a running gateway
+
+The gateway reports one build version in three places, and they always agree:
+
+- the start banner on stderr,
+- the `serverInfo.version` field of the MCP `initialize` reply,
+- the first line of the `aegis_status` tool answer.
+
+Published images carry the version of the commit or tag they were built from:
+`sha-<full-commit>` for `main` images and the tag name (for example `v1.1.0`)
+for release images. A binary built from source with a plain `go build` reports
+`dev`.
+
+To read the version of a running container, send one `initialize` request over
+stdio; the reply carries the version:
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"version-check","version":"1"}}}' \
+  | docker run --rm -i --network none "$AEGIS_IMAGE" \
+  | grep -o '"serverInfo":{"name":"[^"]*","version":"[^"]*"'
+```
+
+The start banner prints the same value on stderr when the container starts.
+`scripts/verify-image.sh` also performs this check for a digest-pinned
+reference.
 
 ## Published tags and recorded digests
 

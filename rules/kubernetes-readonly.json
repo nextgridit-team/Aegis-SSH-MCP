@@ -14,6 +14,7 @@
   "blacklist_regex": [
     "^kubectl\\s+(apply|create|delete|edit|exec|attach|cp|patch|replace|run|scale|set|annotate|label|drain|cordon|uncordon|taint|port-forward|proxy)(\\s|$)",
     "^kubectl\\s+rollout\\s+(restart|undo)(\\s|$)",
+    "^kubectl\\s+(get|describe|top)\\s(?:.*\\s)?(?:-f|--filename)(?:\\S|=|\\s|$)",
     ";",
     "&&",
     "\\|\\|",

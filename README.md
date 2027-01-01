@@ -176,14 +176,17 @@ A dynamic profile uses the same rule and SSH execution engine, but the MCP tool 
 }
 ```
 
-That profile creates `aegis_ssh_linux-dynamic` with two required arguments:
+That profile creates `aegis_ssh_linux-dynamic` with three required arguments by default:
 
 ```json
 {
   "host": "192.168.1.42",
-  "command": "uptime"
+  "command": "uptime",
+  "reason": "Check whether the host is up, because the service alert fired"
 }
 ```
+
+The `reason` argument is explained under [Optional host settings](#optional-host-settings); a host config with `"require_reason": false` makes it optional.
 
 ### Rules decide what can run
 
@@ -213,6 +216,9 @@ Starter profiles include:
 - `network-diagnostics`
 - `logs-readonly`
 - `package-readonly`
+- `linux-firewall-readonly`
+- `panos-readonly`
+- `opnsense-readonly`
 
 ### Validation happens before SSH
 

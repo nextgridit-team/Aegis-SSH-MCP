@@ -40,6 +40,21 @@ func TestAgentReasonCollapsesNonPrintableCharacters(t *testing.T) {
 		"\u2060", // word joiner
 		"\u202e", // right-to-left override
 		"\u2066\u2069",
+		"\ufe00",     // variation selector-1
+		"\ufe0f",     // variation selector-16
+		"\U000e0100", // variation selector supplement
+		"\u034f",     // combining grapheme joiner
+		"\u0301",     // combining acute accent alone
+		"\u093e",     // spacing combining mark alone
+		"\u17b4",     // khmer vowel inherent aq
+		"\u180b",     // mongolian free variation selector one
+		"\u115f",     // hangul choseong filler
+		"\u1160",     // hangul jungseong filler
+		"\u3164",     // hangul filler
+		"\uffa0",     // halfwidth hangul filler
+		"\u2800",     // braille pattern blank
+		"\U00013441", // egyptian hieroglyph full blank
+		"\U0001d159", // musical symbol null notehead
 	}
 	for _, value := range invisible {
 		if got := AgentReason(value); got != "" {
@@ -55,6 +70,18 @@ func TestAgentReasonCollapsesNonPrintableCharacters(t *testing.T) {
 	}
 	if got := AgentReason("检查磁盘 café \u2705"); got != "检查磁盘 café \u2705" {
 		t.Fatalf("printable non-ASCII characters were changed: %q", got)
+	}
+	if got := AgentReason("cafe\u0301"); got != "cafe\u0301" {
+		t.Fatalf("attached combining mark was changed: %q", got)
+	}
+	if got := AgentReason("e\u0301\u0323"); got != "e\u0301\u0323" {
+		t.Fatalf("multiple attached combining marks were changed: %q", got)
+	}
+	if got := AgentReason("\u0301check"); got != "check" {
+		t.Fatalf("unattached leading combining mark was not dropped: %q", got)
+	}
+	if got := AgentReason("check \u0301 disk"); got != "check disk" {
+		t.Fatalf("unattached combining mark after a space was not collapsed: %q", got)
 	}
 }
 

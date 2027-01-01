@@ -40,7 +40,7 @@ func buildHostAccessState(cfgs []*config.HostConfig) (map[string]string, map[str
 			if previousAlias, exists := tokenAliases[token]; exists && previousAlias != cfg.Alias {
 				return nil, nil, fmt.Errorf(
 					"bearer token %q is assigned to both %q and %q",
-					token,
+					audit.ActorID(token),
 					previousAlias,
 					cfg.Alias,
 				)
@@ -52,12 +52,16 @@ func buildHostAccessState(cfgs []*config.HostConfig) (map[string]string, map[str
 	return tokenAliases, pathAliases, nil
 }
 
-func withAccessContext(ctx context.Context, token, alias string) context.Context {
-	return context.WithValue(ctx, accessContextKey{}, accessContext{
+func newAccessContext(token, alias string) accessContext {
+	return accessContext{
 		Token: token,
 		Alias: alias,
 		Actor: audit.ActorID(token),
-	})
+	}
+}
+
+func withAccessContext(ctx context.Context, token, alias string) context.Context {
+	return context.WithValue(ctx, accessContextKey{}, newAccessContext(token, alias))
 }
 
 // actorFromContext returns the caller label for the request.  Calls that did

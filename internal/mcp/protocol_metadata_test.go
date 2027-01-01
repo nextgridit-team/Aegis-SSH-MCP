@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/version"
 )
 
 const (
@@ -41,7 +42,9 @@ func responseResult(t *testing.T, response map[string]any) map[string]any {
 }
 
 func TestInitializeCapabilitiesArePinned(t *testing.T) {
-	t.Parallel()
+	oldVersion := version.Version
+	version.Version = "probe-stamp-1234"
+	defer func() { version.Version = oldVersion }()
 
 	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
 	response := decodeJSONRPCMessage(
@@ -63,7 +66,7 @@ func TestInitializeCapabilitiesArePinned(t *testing.T) {
 	if !ok {
 		t.Fatalf("initialize result has no serverInfo: %v", result)
 	}
-	if serverInfo["name"] != "Aegis-SSH-MCP" || serverInfo["version"] != "1.0.0" {
+	if serverInfo["name"] != "Aegis-SSH-MCP" || serverInfo["version"] != version.Version {
 		t.Fatalf("unexpected serverInfo: %v", serverInfo)
 	}
 }

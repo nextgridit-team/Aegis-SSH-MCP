@@ -161,3 +161,122 @@ func TestLoadAllKeepsPreviousProfilesWhenReloadFails(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadAllRejectsRepeatedProfileFields(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		body string
+		key  string
+	}{
+		{
+			name: "duplicated blacklist",
+			body: `{"profile_name":"probe","whitelist_regex":["^uptime$"],"blacklist_regex":["^rm(\\s|$)"],"blacklist_regex":[]}`,
+			key:  "blacklist_regex",
+		},
+		{
+			name: "duplicated whitelist with different case",
+			body: `{"profile_name":"probe","whitelist_regex":["^uptime$"],"Whitelist_Regex":["^id$"]}`,
+			key:  "Whitelist_Regex",
+		},
+		{
+			name: "duplicated profile name",
+			body: `{"profile_name":"probe","profile_name":"probe-two","whitelist_regex":["^uptime$"]}`,
+			key:  "profile_name",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			writeProfile(t, dir, "profile.json", tc.body)
+
+			_, err := NewEngine(dir)
+			if err == nil {
+				t.Fatal("expected a profile that repeats a field name to be refused")
+			}
+			if !strings.Contains(err.Error(), "duplicate object key") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("expected error to name the repeated key, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadAllRejectsEmptyPatternEntries(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{
+			name:  "empty whitelist entry",
+			body:  `{"profile_name":"empty","whitelist_regex":[""]}`,
+			field: "whitelist",
+		},
+		{
+			name:  "empty executable whitelist entry",
+			body:  `{"profile_name":"empty","executable_whitelist_regex":["^uptime$",""]}`,
+			field: "executable whitelist",
+		},
+		{
+			name:  "blank arguments whitelist entry",
+			body:  `{"profile_name":"empty","arguments_whitelist_regex":[" "]} `,
+			field: "arguments whitelist",
+		},
+		{
+			name:  "empty blacklist entry",
+			body:  `{"profile_name":"empty","whitelist_regex":["^uptime$"],"blacklist_regex":[""]}`,
+			field: "blacklist",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			writeProfile(t, dir, "profile.json", tc.body)
+
+			_, err := NewEngine(dir)
+			if err == nil {
+				t.Fatal("expected a profile with an empty pattern entry to be refused")
+			}
+			if !strings.Contains(err.Error(), "must not be empty") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("expected error to name the field, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadAllAcceptsVisibleCatchAllPattern(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeProfile(t, dir, "catch-all.json", `{"profile_name":"catch-all","whitelist_regex":[".*"]}`)
+
+	engine, err := NewEngine(dir)
+	if err != nil {
+		t.Fatalf("expected an explicit catch-all pattern to load: %v", err)
+	}
+
+	parsed, err := command.Parse("id")
+	if err != nil {
+		t.Fatalf("parse command: %v", err)
+	}
+	if got := engine.Validate("catch-all", parsed); !got.Passed {
+		t.Fatalf("expected the catch-all pattern to allow the command, got %q", got.Reason)
+	}
+}

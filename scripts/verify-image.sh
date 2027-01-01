@@ -45,7 +45,8 @@ if ! printf '%s' "$reply" | grep -q '"serverInfo"'; then
     exit 1
 fi
 
-echo "ok: $ref answered MCP initialize"
+version="$(printf '%s' "$reply" | grep -o '"serverInfo":{"name":"[^"]*","version":"[^"]*"' | head -1 | sed 's/.*"version":"\([^"]*\)".*/\1/')"
+echo "ok: $ref answered MCP initialize (version: ${version:-unknown})"
 if [ -n "$expected" ]; then
     echo "ok: digest $expected"
 fi

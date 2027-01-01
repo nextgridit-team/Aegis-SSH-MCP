@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"aegis-ssh-mcp/internal/command"
+	"aegis-ssh-mcp/internal/strictjson"
 )
 
 // Profile is the in-memory representation of a rules/*.json security profile.
@@ -41,6 +42,11 @@ type Profile struct {
 type ValidationResult struct {
 	Passed bool
 	Reason string
+	// ExecutableWhitelisted reports whether the command's executable matched
+	// an executable allow pattern in the profile before any later check
+	// failed.  A caller that records the executable in a log may record the
+	// name only when this is true or Passed is true.
+	ExecutableWhitelisted bool
 }
 
 type commandView struct {
@@ -156,6 +162,9 @@ func loadProfile(path string) (*Profile, error) {
 }
 
 func decodeProfile(data []byte) (Profile, error) {
+	if err := strictjson.RejectDuplicateKeys(data); err != nil {
+		return Profile{}, err
+	}
 	var p Profile
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -171,6 +180,9 @@ func decodeProfile(data []byte) (Profile, error) {
 func compilePatterns(raws []string, field, path string) ([]*regexp.Regexp, error) {
 	compiled := make([]*regexp.Regexp, 0, len(raws))
 	for _, raw := range raws {
+		if strings.TrimSpace(raw) == "" {
+			return nil, fmt.Errorf("%s regex in %s must not be empty", field, path)
+		}
 		re, err := regexp.Compile(raw)
 		if err != nil {
 			return nil, fmt.Errorf("invalid %s regex %q in %s: %w", field, raw, path, err)
@@ -204,17 +216,23 @@ func (e *Engine) Validate(profileName string, cmd *command.Parsed) ValidationRes
 		NormalizedArgs: cmd.NormalizedArgs,
 		Normalized:     cmd.Segments[0].Normalized,
 	}
-	if result := validateProfileCommand(profileName, profile, first, ""); !result.Passed {
-		return result
+	firstResult := validateProfileCommand(profileName, profile, first, "")
+	if !firstResult.Passed {
+		return firstResult
 	}
 
 	for i := 1; i < len(cmd.Segments); i++ {
 		if result := validatePipelineFilterSegment(cmd.Segments[i], i+1); !result.Passed {
+			result.ExecutableWhitelisted = firstResult.ExecutableWhitelisted
 			return result
 		}
 	}
 
-	return ValidationResult{Passed: true, Reason: "OK"}
+	return ValidationResult{
+		Passed:                true,
+		Reason:                "OK",
+		ExecutableWhitelisted: firstResult.ExecutableWhitelisted,
+	}
 }
 
 func validateProfileCommand(profileName string, profile *Profile, cmd commandView, scope string) ValidationResult {
@@ -250,15 +268,15 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 	}
 
+	executableWhitelisted := false
 	if len(profile.compiledExecutableWhitelist) > 0 {
-		matched := false
 		for _, re := range profile.compiledExecutableWhitelist {
 			if re.MatchString(cmd.Executable) {
-				matched = true
+				executableWhitelisted = true
 				break
 			}
 		}
-		if !matched {
+		if !executableWhitelisted {
 			return ValidationResult{
 				Passed: false,
 				Reason: label + " executable does not match any whitelist pattern in profile " + profileName,
@@ -276,8 +294,9 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 		if !matched {
 			return ValidationResult{
-				Passed: false,
-				Reason: label + " arguments do not match any whitelist pattern in profile " + profileName,
+				Passed:                false,
+				Reason:                label + " arguments do not match any whitelist pattern in profile " + profileName,
+				ExecutableWhitelisted: executableWhitelisted,
 			}
 		}
 	}
@@ -292,13 +311,18 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 		if !matched {
 			return ValidationResult{
-				Passed: false,
-				Reason: label + " does not match any whitelist pattern in profile " + profileName,
+				Passed:                false,
+				Reason:                label + " does not match any whitelist pattern in profile " + profileName,
+				ExecutableWhitelisted: executableWhitelisted,
 			}
 		}
 	}
 
-	return ValidationResult{Passed: true, Reason: "OK"}
+	return ValidationResult{
+		Passed:                true,
+		Reason:                "OK",
+		ExecutableWhitelisted: executableWhitelisted,
+	}
 }
 
 func validatePipelineFilterSegment(seg command.Segment, position int) ValidationResult {

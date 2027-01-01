@@ -75,10 +75,10 @@ Recommendation:
 
 ## Are commands logged?
 
-Aegis writes structured audit logs for every command attempt. The record is
-metadata about the request, not a copy of it: the raw command, its arguments and
-the command output are intentionally not stored, because they can contain
-credentials or private data.
+Aegis writes structured audit logs for every command attempt. By default the
+record is metadata about the request, not a copy of it: the raw command, its
+arguments and the command output are intentionally not stored, because they can
+contain credentials or private data.
 
 The audit record includes:
 
@@ -87,8 +87,22 @@ The audit record includes:
 - actor (the local stdio channel, or a non-reversible label derived from the caller's bearer token)
 - configured host alias
 - operation class (the validated executable, or `unclassified`)
+- agent reason (the caller's explanation, cleaned to one line)
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
 - duration, and the exit code when a command exited non-zero
+
+A host config can opt in to recording the command text with
+`"log_commands": true`. The record then adds `command` (the normalized command
+for parsed commands, or the cleaned received text when the command could not be
+parsed) and, for a dynamic profile, `target_host` with the requested target
+host. Command output is still never logged. Because arguments can hold secrets,
+this is off by default: enable `redaction_enabled` with `redaction_patterns`
+first, since the gateway warns at start and after reload when logging runs
+without redaction patterns. The complete text is redacted before it is shortened
+to one line of at most 2,000 characters, with control characters and line breaks
+collapsed to spaces and a ` ...[truncated]` marker when cut. See
+[docs/config.md](config.md#log_commands) for the setting and a recommended set
+of patterns.
 
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
 

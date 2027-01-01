@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"aegis-ssh-mcp/internal/strictjson"
 )
 
 // AuthMethod is the SSH credential strategy for a host.
@@ -68,6 +70,10 @@ type HostConfig struct {
 	// to true when omitted, keeping the audit trail complete for existing
 	// installations until they explicitly opt out for fixed-call clients.
 	RequireReason *bool `json:"require_reason,omitempty"`
+
+	// LogCommands adds the command text to each audit record for this host.
+	// It is off by default because command arguments can contain secrets.
+	LogCommands bool `json:"log_commands,omitempty"`
 
 	TimeoutSeconds int `json:"timeout_seconds"`
 
@@ -231,6 +237,12 @@ func (h *HostConfig) Validate() error {
 	if strings.TrimSpace(h.RuleProfile) == "" {
 		return fmt.Errorf("rule_profile is required")
 	}
+	if h.RedactionEnabled && len(h.RedactionPatterns) == 0 {
+		return &LoadError{
+			Reason: "redaction_enabled requires at least one pattern in redaction_patterns; " +
+				"set redaction_enabled to false to turn redaction off",
+		}
+	}
 	if err := validateRedactionPatterns(h.RedactionPatterns); err != nil {
 		return err
 	}
@@ -354,6 +366,9 @@ func LoadHostConfig(path string) (*HostConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if err := strictjson.RejectDuplicateKeys(data); err != nil {
+		return nil, &LoadError{Reason: fmt.Sprintf("parsing %s: %v", path, err)}
 	}
 
 	var cfg HostConfig

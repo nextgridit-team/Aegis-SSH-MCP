@@ -370,18 +370,18 @@ func TestRevokedCallerKeyIsDeniedAtTheAuthLayer(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "https://aegis.local/mcp/alpha-host/sse", nil)
 	req.Header.Set("Authorization", "Bearer token-alpha")
-	ctx, err := h.server.authenticatedContextForRequest(req, "alpha-host")
+	access, err := h.server.authenticateSSERequest(req, "alpha-host")
 	if err != nil {
 		t.Fatalf("configured key was rejected: %v", err)
 	}
-	if access, _ := accessFromContext(ctx); access.Alias != "alpha-host" || access.Actor == "" {
+	if access.Alias != "alpha-host" || access.Actor == "" {
 		t.Fatalf("unexpected access context: %+v", access)
 	}
 
 	// A key for another host is denied before any command runs.
 	reqBeta := httptest.NewRequest("GET", "https://aegis.local/mcp/beta-host/sse", nil)
 	reqBeta.Header.Set("Authorization", "Bearer token-alpha")
-	if _, err := h.server.authenticatedContextForRequest(reqBeta, "beta-host"); err == nil {
+	if _, err := h.server.authenticateSSERequest(reqBeta, "beta-host"); err == nil {
 		t.Fatal("alpha key was accepted on the beta endpoint")
 	}
 
@@ -409,7 +409,7 @@ func TestRevokedCallerKeyIsDeniedAtTheAuthLayer(t *testing.T) {
 
 	req = httptest.NewRequest("GET", "https://aegis.local/mcp/alpha-host/sse", nil)
 	req.Header.Set("Authorization", "Bearer token-alpha")
-	if _, err := h.server.authenticatedContextForRequest(req, "alpha-host"); err == nil {
+	if _, err := h.server.authenticateSSERequest(req, "alpha-host"); err == nil {
 		t.Fatal("revoked key was still accepted")
 	}
 	if _, ok := h.server.aliasForAPIKey("token-alpha"); ok {
