@@ -42,6 +42,21 @@ Important limits:
 - if you use password auth, the password is stored in the host config JSON as plain text
 - key files must have restrictive permissions or Aegis will refuse to use them
 
+## Can an agent check whether a command would be allowed without running it?
+
+Yes. Each host config exposes a read-only check tool named
+`aegis_check_<alias>` beside its command tool `aegis_ssh_<alias>`. It takes the
+same arguments and runs the same parser and rule profile as a real call, but it
+opens no SSH connection, resolves no host name and runs nothing. The answer is
+`AEGIS ALLOWED - ...` when the command would be allowed, or the same refusal a
+real call gives; it never lists the patterns of the rule profile.
+
+The check is recorded in the audit log with `"check": true`. An allowed check
+is not a permit: the command tool checks the command again in full before it
+runs. On a host with `stealth_mode` enabled the check itself is refused, so it
+reveals nothing that a real call hides. See
+[docs/security.md](security.md#checking-a-command-without-running-it).
+
 ## Are commands sandboxed?
 
 Not in the OS-level sandbox sense.
@@ -89,6 +104,7 @@ The audit record includes:
 - operation class (the validated executable name when the rule profile accepted it, or `unclassified`)
 - agent reason (the caller's explanation, cleaned to one line)
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
+- `check` (`true` on a record for a command check from `aegis_check_<alias>`; omitted for real command calls)
 - duration, and the exit code when a command exited non-zero
 
 A host config can opt in to recording the command text with

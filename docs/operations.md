@@ -383,11 +383,12 @@ remove bind-mounted configs, keys or rules.
   keep-alive connections are closed after `120s`; held HTTP/SSE streams are not
   idle connections.
 - **MCP tool metadata**: `tools/list` sends an `annotations` object on every
-  tool and `required` on every input schema. `aegis_status` is marked read-only
-  (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
-  `openWorldHint: false`); host command tools are marked `readOnlyHint: false`,
-  `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`.
-  Clients that compare raw tool metadata should expect those fields.
+  tool and `required` on every input schema. `aegis_status` and each host's
+  check tool `aegis_check_<alias>` are marked read-only (`readOnlyHint: true`,
+  `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`);
+  host command tools are marked `readOnlyHint: false`, `destructiveHint: true`,
+  `idempotentHint: false`, `openWorldHint: true`. Clients that compare raw tool
+  metadata should expect those fields.
 - **Legacy SSE message responses**: POSTs to the host-scoped message endpoint return
   `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
   SSE `message` event on the open stream. Clients must read responses from the
@@ -411,7 +412,9 @@ remove bind-mounted configs, keys or rules.
   that do not know the field ignore it, so existing callers keep working.
 - **Audit schema**: request records now carry `correlation_id`, `actor`,
   `configured_host`, `operation_class`, `decision` and `duration_ms`, and no
-  longer carry `command_requested` or `output_summary`. Update log parsers
+  longer carry `command_requested` or `output_summary`. A record for a command
+  check from `aegis_check_<alias>` also carries `"check": true`; records for
+  real command calls are unchanged and omit the field. Update log parsers
   before upgrading a deployment that reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a

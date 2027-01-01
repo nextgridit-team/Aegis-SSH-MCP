@@ -145,7 +145,7 @@ Each JSON file in [`configs/`](configs/) describes either one fixed remote host 
 A fixed host config creates:
 
 - one MCP endpoint per transport (Streamable HTTP and legacy SSE)
-- one host-scoped SSH tool
+- one host-scoped SSH tool and its check tool
 - one assigned rule profile
 - one bearer-token boundary for HTTP
 

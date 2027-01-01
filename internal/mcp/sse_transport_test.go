@@ -553,10 +553,10 @@ func TestSSETransportEndToEnd(t *testing.T) {
 	client.initialize(t)
 
 	names := client.listTools(t)
-	if !containsString(names, "aegis_ssh_alpha-host") || !containsString(names, "aegis_status") {
+	if !containsString(names, "aegis_ssh_alpha-host") || !containsString(names, "aegis_check_alpha-host") || !containsString(names, "aegis_status") {
 		t.Fatalf("tools/list missing expected tools: %v", names)
 	}
-	if containsString(names, "aegis_ssh_beta-host") || len(names) != 2 {
+	if containsString(names, "aegis_ssh_beta-host") || containsString(names, "aegis_check_beta-host") || len(names) != 3 {
 		t.Fatalf("tools/list leaked another host's tools: %v", names)
 	}
 
