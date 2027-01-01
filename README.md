@@ -297,6 +297,7 @@ The README is meant to help you understand and try Aegis quickly. The deeper doc
 - [`docs/operations.md`](docs/operations.md): one-line install, all installer options, manual install, upgrade, rollback, backup and removal
 - [`docs/security.md`](docs/security.md): threat model, validation logic, pipeline handling, container hardening, and SSH session behavior
 - [`docs/audit-forwarding.md`](docs/audit-forwarding.md): optional copy of every audit record to a syslog receiver over TLS
+- [`docs/auditd.md`](docs/auditd.md): find a command on the target server in its own `auditd` log, and what the two logs can and cannot prove together
 - [`docs/config.md`](docs/config.md): host config fields, hot reload behavior, aliases, API keys, and key paths
 - [`docs/rules.md`](docs/rules.md): rule profile design, whitelists, blacklists, argument constraints, and starter profiles
 - [`docs/FAQ.md`](docs/FAQ.md): common questions and operational notes
