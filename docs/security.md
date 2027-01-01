@@ -150,7 +150,7 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `correlation_id` — a random 128-bit identifier generated for that tool call, so one request can be followed across logs
 - `actor` — `local-stdio`, or `key:<12 hex>` derived from the SHA-256 of the caller's bearer token; the token itself is never stored
 - `configured_host` — the alias of the host config that served the call, never a caller-supplied target
-- `operation_class` — the validated executable name (for example `uptime`), or `unclassified` when the request failed before parsing
+- `operation_class` — the validated executable name (for example `uptime`) when the rule profile accepted the executable, or `unclassified` when the request failed before parsing or the executable was not accepted
 - `agent_reason` — the caller-supplied claim explaining why the command was sent, when one was provided
 - `command` — present only when the host sets `"log_commands": true`; the normalized command text that was checked or sent, or the cleaned received text when it could not be parsed
 - `target_host` — present only for a dynamic profile with `"log_commands": true`; the requested target host

@@ -394,6 +394,11 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 
 		operationClass := audit.OperationClass(parsed.Executable)
 		validation := a.ruleEngine.Validate(execCfg.RuleProfile, parsed)
+		if !validation.Passed && !validation.ExecutableWhitelisted {
+			// The executable text of a refused command is recorded only when
+			// the profile's allowlist accepted it as a program name.
+			operationClass = "unclassified"
+		}
 		logEntry := audit.Entry{
 			OperationClass: operationClass,
 			Decision:       "PASS",
