@@ -237,6 +237,12 @@ func (h *HostConfig) Validate() error {
 	if strings.TrimSpace(h.RuleProfile) == "" {
 		return fmt.Errorf("rule_profile is required")
 	}
+	if h.RedactionEnabled && len(h.RedactionPatterns) == 0 {
+		return &LoadError{
+			Reason: "redaction_enabled requires at least one pattern in redaction_patterns; " +
+				"set redaction_enabled to false to turn redaction off",
+		}
+	}
 	if err := validateRedactionPatterns(h.RedactionPatterns); err != nil {
 		return err
 	}

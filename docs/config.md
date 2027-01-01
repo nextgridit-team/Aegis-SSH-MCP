@@ -509,6 +509,7 @@ Important behavior:
 
 - redaction happens after the command runs
 - redaction protects returned output, not the remote machine itself
+- enabling redaction requires at least one pattern in `redaction_patterns`; a config that enables redaction with a missing or empty pattern list fails validation and the whole config sync is refused. To turn redaction off, set `redaction_enabled` to `false`
 
 ### `redaction_patterns`
 
@@ -528,7 +529,8 @@ Example:
 Important behavior:
 
 - patterns only apply when `redaction_enabled` is `true`
-- the same patterns apply to the logged `agent_reason`, and to the optional `command` and `target_host` fields when `log_commands` is on, before that text is cleaned or shortened
+- the same patterns apply to the logged `agent_reason`, and to the optional `command` and `target_host` fields when `log_commands` is on, both as received and in their cleaned one-line form before they are shortened
+- at least one pattern is required when `redaction_enabled` is `true`; a missing or empty list is refused at load and fails the whole config sync
 - every pattern is compiled when the config loads; an invalid regex pattern rejects the config instead of being skipped
 - broad patterns can hide more output than you expect
 
