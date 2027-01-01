@@ -41,6 +41,14 @@ func (c *testClock) advance(d time.Duration) {
 	c.at = c.at.Add(d)
 }
 
+// set moves the clock to at, including backwards, so an end can be tested
+// with a clock that is set back.
+func (c *testClock) set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = at
+}
+
 // newLimitHarness builds the isolation harness, sets the given fields on the
 // alpha-host config, reloads and clears the audit buffer.
 func newLimitHarness(t *testing.T, opts harnessOptions, fields map[string]any) *isolationHarness {

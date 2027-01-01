@@ -5,6 +5,7 @@ import (
 
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/command"
+	"aegis-ssh-mcp/internal/config"
 )
 
 // validatedCommand carries the normalized command text that parseCommand and
@@ -54,8 +55,14 @@ func (call *toolCall) validateCommand() *callOutcome {
 
 // refusalResult is the answer for a command the rule profile refused.
 func (call *toolCall) refusalResult(reason string) *mcp.CallToolResult {
-	if call.execCfg.StealthMode {
-		fakeResp := call.execCfg.FakeResponse
+	return refusalAnswer(call.execCfg, reason)
+}
+
+// refusalAnswer returns the answer for a refused call: the block error naming
+// the reason, or the stealth fake response when stealth_mode hides it.
+func refusalAnswer(cfg *config.HostConfig, reason string) *mcp.CallToolResult {
+	if cfg.StealthMode {
+		fakeResp := cfg.FakeResponse
 		if fakeResp == "" {
 			fakeResp = "bash: command not found"
 		}

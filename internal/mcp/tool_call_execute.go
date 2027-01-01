@@ -8,10 +8,26 @@ import (
 )
 
 // executeCommand runs the validated command in one SSH session and turns the
-// result or error into the call's final outcome.
+// result or error into the call's final outcome.  The session is bounded by
+// the earliest access end of the call as well as by the command time limit,
+// so a command running when the end arrives is stopped like at its time
+// limit.
 func (call *toolCall) executeCommand(cmd validatedCommand) callOutcome {
-	result, err := sshexec.ExecuteContext(call.ctx, call.execCfg, cmd.normalized)
+	execCtx, cancel := call.executionContext()
+	defer cancel()
+
+	result, err := sshexec.ExecuteContext(execCtx, call.execCfg, cmd.normalized)
 	if err != nil {
+		if reason, stopped := call.stoppedAtAccessEnd(); stopped {
+			return callOutcome{
+				result: mcp.NewToolResultError("command stopped: " + reason),
+				entry: audit.Entry{
+					OperationClass: call.operationClass,
+					Decision:       "CANCELLED",
+					Reason:         reason + "; command stopped",
+				},
+			}
+		}
 		entry := audit.Entry{
 			OperationClass: call.operationClass,
 			Decision:       "ERROR",

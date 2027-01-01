@@ -162,6 +162,11 @@ Legacy SSE implementation notes:
 - if a POST includes both a session ID and a token, the token must match the session's stored token
 - the session must continue using the same host-scoped endpoint path
 - each POST re-validates that the stored token still belongs to that same host
+- each POST also re-checks the host entry's `ends_at` and the stored key's
+  `ends_at` against the gateway clock, so an open SSE or Streamable HTTP
+  session does not keep an ended access alive; the request is refused with
+  `401` and the reason (`caller key ended at <time>` or
+  `host entry ended at <time>`)
 
 That last point matters: config changes apply to existing SSE sessions without requiring a process restart.
 
@@ -275,6 +280,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- fuzz_test.go
 |   |   `-- shellwords_test.go
 |   |-- config
+|   |   |-- access_end.go
+|   |   |-- access_end_test.go
 |   |   |-- limits_test.go
 |   |   |-- loader.go
 |   |   |-- loader_test.go
@@ -285,6 +292,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   `-- guard_test.go
 |   |-- mcp
 |   |   |-- access.go
+|   |   |-- access_end.go
+|   |   |-- access_end_test.go
+|   |   |-- access_end_warning.go
 |   |   |-- access_test.go
 |   |   |-- audit_forward_test.go
 |   |   |-- audit_refusals.go
@@ -499,20 +509,21 @@ Responsibilities:
 - parse host config JSON files strictly, rejecting unknown fields and repeated field names
 - validate required fields
 - validate and compile `redaction_patterns` regexes at load time, requiring at least one pattern whenever `redaction_enabled` is true
+- parse an optional `ends_at` date and time with a time zone on the host entry and on an `api_keys` entry; a value that cannot be read, has no time zone, is empty or is `null` is refused at load, so an unreadable end never means "no end"
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
 - default `require_reason` to true and allow an explicit false
 - default `log_commands` to false and allow an explicit true
 - apply default `command_timeout_seconds=30`
 - apply default `max_commands_per_minute=30` and `max_concurrent_commands=4`, and refuse negative values
-- normalize and deduplicate `api_keys`
+- normalize and deduplicate `api_keys`, refusing the same token listed with two different ends
 - scan the `configs/` directory
 - reject duplicate aliases
 
 Important behavior:
 
 - one bad config file is skipped with a warning if it fails normal field validation
-- a config file with an unknown or misspelled field, a repeated field name, invalid JSON, trailing content, an invalid regex in `redaction_patterns`, or `redaction_enabled` without patterns fails the whole config scan, so a failed reload keeps the previous configuration active
+- a config file with an unknown or misspelled field, a repeated field name, invalid JSON, trailing content, an invalid regex in `redaction_patterns`, `redaction_enabled` without patterns, or an `ends_at` that cannot be read as a date and time with a time zone fails the whole config scan, so a failed reload keeps the previous configuration active
 - a config whose managed-host identity is missing or malformed fails the whole scan, because an unverified host must never be served even silently
 - duplicate aliases fail the full scan because tool identity collisions are unsafe
 
@@ -604,6 +615,7 @@ Responsibilities:
 - expose `aegis_status`
 - watch config and rule directories
 - enforce one-host-per-endpoint behavior for SSE and Streamable HTTP sessions
+- refuse an ended host entry or caller key at the HTTP auth layer and in the ordered check chain, read from the live config against the server clock on every request and call, and stop a running command when an end arrives
 - start stdio or HTTPS serving (Streamable HTTP and SSE on one listener)
 - write each call's audit record and bound the refusal records one caller can add for one host
 
@@ -614,6 +626,14 @@ Key files:
   - host access index building
   - host-scoped access context helpers
   - alias visibility helpers
+- `access_end.go`
+  - the key grant record (token to host alias plus optional end), the server clock
+  - the host entry and caller key end check shared by the HTTP auth layer and
+    the ordered check chain, with the refusal text and audit record
+  - the earliest end that bounds a running command and the stopped-command outcome
+- `access_end_warning.go`
+  - the 24-hour warning lead and the once-per-start warning audit record for
+    host entries and caller keys (actor label only, never the token)
 - `audit_refusals.go`
   - the audit write path: ordinary records pass through, refused calls are
     recorded individually up to a per-caller, per-host budget in a one-minute
@@ -641,7 +661,10 @@ Key files:
 - `tool_call_check.go`
   - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
 - `tool_call_checks.go`
-  - caller, host, reason and target checks before parsing
+  - caller, host, reason and target checks before parsing (the ended-access
+    check from `access_end.go` runs right after the host-registry check and
+    before the command limits, so an ended host entry or key spends no command
+    budget)
 - `tool_call_command.go`
   - command parsing, rule validation and the validated command type
 - `tool_call_execute.go`
@@ -746,7 +769,14 @@ Notes:
 - `max_commands_per_minute` (default `30`) bounds the attempts one caller key may send for the host in a rolling minute, refused commands included; `max_concurrent_commands` (default `4`) bounds the commands one caller key may run for the host at the same time; negative values are refused
 - the command limits are counted per host alias and caller key, keep their state across a config reload, refuse an attempt over a limit at once with the limit name and the wait, and create no state for an unauthorized caller or an unknown host; a dynamic profile counts per profile and caller key, not per target host
 - a running command returns its place on every exit path: an answer, an execution error, a cancellation and `command_timeout_seconds`
-- `api_keys` are normalized with trimming and de-duplication
+- `api_keys` are normalized with trimming and de-duplication; the same token listed twice with different `ends_at` values is refused
+- an `api_keys` entry is either a plain token string or an object `{"key": "...", "ends_at": "..."}`; an object may carry no other field and must have `key`
+- `ends_at` on the host entry and on a key entry is optional, in RFC 3339 form with a time zone (`Z` or an offset); a value without a time zone, an empty string, `null` or unreadable text fails the whole config scan at load
+- without `ends_at` a host entry or key has no end and existing config files load unchanged
+- an end is inclusive and compared with the gateway clock on every HTTP request and every tool call, so it takes effect without a restart or a reload; a clock set back before the end allows access again
+- after the end an HTTP request is refused with `401` and the text `host entry ended at <time>` or `caller key ended at <time>`, a tool call is refused with the same reason (or the stealth fake response when `stealth_mode` is on), and the audit record names the reason; the token value is never written
+- a command running when the end arrives is stopped like at its time limit, with decision `CANCELLED` and reason `<reason>; command stopped`
+- a warning record (`operation_class` `access_end_warning`, `decision` `SYSTEM`, actor `aegis-system`) is written once per start for each end at most 24 hours away, naming the host and the caller's `key:<12 hex>` label
 - `api_keys` are optional for stdio mode
 - `api_keys` are effectively required for HTTP transport access because HTTP start-up requires at least one configured token somewhere in the config set
 - for HTTP transport, those configured values are expected to be sent as bearer tokens in the `Authorization` header on every request

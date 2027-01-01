@@ -491,7 +491,7 @@ func newDynamicHarness(t *testing.T, logCommands bool, output string) *dynamicHa
 		RedactionEnabled:  true,
 		RedactionPatterns: []string{`NOMATCH-[0-9]+`},
 		PinnedHosts:       map[string]string{config.NormalizeHost(host): gossh.FingerprintSHA256(hostKey.public)},
-		APIKeys:           []string{"token-alpha"},
+		APIKeys:           []config.APIKey{{Key: "token-alpha"}},
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

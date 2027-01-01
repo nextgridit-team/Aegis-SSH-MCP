@@ -313,7 +313,10 @@ the config, then remove the old one after verification.
 ### Caller bearer token
 
 1. Add the new token to `api_keys` in the host config. Multiple tokens are
-   allowed, and each host keeps its own list.
+   allowed, and each host keeps its own list. A token can carry its own
+   `ends_at` date and time with a time zone, and the host config can carry
+   `ends_at` for the host entry, so the access ends by itself without a later
+   edit; see [config.md#access-ends](config.md#access-ends).
 2. Move the client to the new token and verify one call.
 3. Remove the old token. The gateway re-validates the token against the live
    config on every HTTP request, so the old token is rejected as soon as the

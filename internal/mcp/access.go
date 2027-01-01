@@ -33,8 +33,8 @@ type accessContext struct {
 	Actor string
 }
 
-func buildHostAccessState(cfgs []*config.HostConfig) (map[string]string, map[string]string, error) {
-	tokenAliases := make(map[string]string)
+func buildHostAccessState(cfgs []*config.HostConfig) (map[string]keyGrant, map[string]string, error) {
+	tokenAliases := make(map[string]keyGrant)
 	pathAliases := make(map[string]string)
 
 	for _, cfg := range cfgs {
@@ -49,16 +49,17 @@ func buildHostAccessState(cfgs []*config.HostConfig) (map[string]string, map[str
 		}
 		pathAliases[endpointAlias] = cfg.Alias
 
-		for _, token := range cfg.APIKeys {
-			if previousAlias, exists := tokenAliases[token]; exists && previousAlias != cfg.Alias {
+		for _, key := range cfg.APIKeys {
+			token := key.Key
+			if previous, exists := tokenAliases[token]; exists && previous.alias != cfg.Alias {
 				return nil, nil, fmt.Errorf(
 					"bearer token %q is assigned to both %q and %q",
 					audit.ActorID(token),
-					previousAlias,
+					previous.alias,
 					cfg.Alias,
 				)
 			}
-			tokenAliases[token] = cfg.Alias
+			tokenAliases[token] = keyGrant{alias: cfg.Alias, end: key.End}
 		}
 	}
 
@@ -143,6 +144,9 @@ func (a *AegisServer) authenticateBearerRequest(r *http.Request, requestedAlias 
 	}
 	if alias != requestedAlias {
 		return accessContext{}, fmt.Errorf("bearer token is not authorized for this endpoint")
+	}
+	if err := a.refuseEndedHTTPAccess(alias, token); err != nil {
+		return accessContext{}, err
 	}
 
 	return newAccessContext(token, alias), nil
