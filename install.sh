@@ -12,6 +12,8 @@ set -eu
 set_defaults() {
     AEGIS_REPO="nextgridit-team/Aegis-SSH-MCP"
     AEGIS_IMAGE_NAME="ghcr.io/nextgridit-team/aegis-ssh-mcp"
+    AEGIS_WORKFLOW_PATH=".github/workflows/docker-publish.yml"
+    AEGIS_SIGSTORE_ISSUER="https://token.actions.githubusercontent.com"
     AEGIS_ACTION="install"
     AEGIS_DIR_ARG=""
     AEGIS_VERSION=""
@@ -100,7 +102,8 @@ usage() {
         "the image tag, or from --file-ref when it is given." \
         "The script never uses sudo, never installs Docker or other software, and publishes the" \
         "gateway on 127.0.0.1 only. Running it again updates the image and keeps configs, keys," \
-        "tokens and changed rule profiles. A digest-pinned AEGIS_IMAGE is kept, together with the installed rule profiles and docker-compose.yml."
+        "tokens and changed rule profiles. A digest-pinned AEGIS_IMAGE is kept, together with the installed rule profiles and docker-compose.yml." \
+        "When cosign is installed, the image signature is checked against the project publishing workflow."
 }
 
 usage_error() {
@@ -1423,6 +1426,38 @@ show_image_download_failure() {
     esac
 }
 
+signature_identity() {
+    workflow_url="https://github.com/${AEGIS_REPO}/${AEGIS_WORKFLOW_PATH}"
+    case "$AEGIS_EFFECTIVE_VERSION" in
+        latest | sha-*)
+            printf '%s@refs/heads/main' "$workflow_url"
+            ;;
+        *)
+            printf '%s@refs/tags/%s' "$workflow_url" "$AEGIS_EFFECTIVE_VERSION"
+            ;;
+    esac
+}
+
+verify_image_signature() {
+    if ! command -v cosign >/dev/null 2>&1; then
+        warn "cosign is not installed, so the image signature of $AEGIS_IMAGE was not checked. Install cosign and run scripts/verify-image.sh $AEGIS_IMAGE to check it."
+        return 0
+    fi
+    if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+        identity_regexp='^https://github\.com/nextgridit-team/Aegis-SSH-MCP/\.github/workflows/docker-publish\.yml@refs/(heads/main|tags/[^/]+)$'
+        if ! cosign verify --certificate-identity-regexp "$identity_regexp" --certificate-oidc-issuer "$AEGIS_SIGSTORE_ISSUER" "$AEGIS_IMAGE" >/dev/null; then
+            die "The image signature check failed for $AEGIS_IMAGE: no valid signature from the Aegis-SSH-MCP publishing workflow. Nothing was started; check the image digest and the registry."
+        fi
+        printf 'Aegis-SSH-MCP install: Verified the image signature of %s from the Aegis-SSH-MCP publishing workflow.\n' "$AEGIS_IMAGE" >&2
+        return 0
+    fi
+    identity=$(signature_identity)
+    if ! cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$AEGIS_SIGSTORE_ISSUER" "$AEGIS_IMAGE" >/dev/null; then
+        die "The image signature check failed for $AEGIS_IMAGE: no valid signature from $identity. Nothing was started; install a published image or check the registry."
+    fi
+    printf 'Aegis-SSH-MCP install: Verified the image signature of %s from %s.\n' "$AEGIS_IMAGE" "$identity" >&2
+}
+
 pull_image() {
     download_dir
     pull_log="$AEGIS_DOWNLOAD_DIR/pull.log"
@@ -1430,6 +1465,7 @@ pull_image() {
     while [ "$pull_attempt" -le "$AEGIS_IMAGE_ATTEMPTS" ]; do
         if ( cd "$AEGIS_INSTALL_DIR" && docker compose pull ) > "$pull_log" 2>&1; then
             rm -f "$pull_log" 2>/dev/null || true
+            verify_image_signature
             return 0
         fi
         pull_kind=$(image_pull_failure_kind "$pull_log")
