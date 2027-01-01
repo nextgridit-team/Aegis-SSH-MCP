@@ -86,7 +86,7 @@ The audit record includes:
 - correlation ID (unique per tool call)
 - actor (the local stdio channel, or a non-reversible label derived from the caller's bearer token)
 - configured host alias
-- operation class (the validated executable, or `unclassified`)
+- operation class (the validated executable name when the rule profile accepted it, or `unclassified`)
 - agent reason (the caller's explanation, cleaned to one line)
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
 - duration, and the exit code when a command exited non-zero
@@ -172,11 +172,11 @@ They are auditable.
 
 Aegis keeps enough information to answer questions like:
 
-- what command was requested
+- which executable was requested (the operation class)
 - whether it passed validation
 - whether execution failed
 - how long it took
-- what host it targeted
+- which configured host served the call
 
 What it does not currently do:
 
