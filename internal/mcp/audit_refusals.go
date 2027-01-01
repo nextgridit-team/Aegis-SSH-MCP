@@ -9,8 +9,8 @@ import (
 
 // The refusal recorder bounds how many audit records one caller's refused
 // calls can add for one configured host in a window.  A refused call opens no
-// SSH session and spends no command budget, so without a bound a caller that
-// repeats refused calls can write one audit record per request.
+// SSH session, so without a bound a caller that repeats refused calls can
+// write one audit record per request.
 //
 // The first maxIndividualRefusals refusals for one caller and host in a
 // window are recorded exactly as before.  Later refusals in the same window

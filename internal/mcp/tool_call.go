@@ -10,6 +10,7 @@ import (
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/command"
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/limit"
 )
 
 // toolMode selects whether an invocation asks for a real command or only for
@@ -45,6 +46,9 @@ type toolCall struct {
 	parsed         *command.Parsed
 	operationClass string
 	validated      validatedCommand
+
+	// limitTicket holds the running-command place of an accepted call.
+	limitTicket *limit.Ticket
 }
 
 // callOutcome is the plain result of one step: the answer for the caller and
@@ -75,6 +79,7 @@ func (a *AegisServer) makeRequestHandler(alias string) server.ToolHandlerFunc {
 func (a *AegisServer) makeHandler(alias string, mode toolMode) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		call := a.newToolCall(ctx, req, alias, mode)
+		defer call.releaseLimitTicket()
 		outcome := call.run()
 		call.record(outcome.entry)
 		attachRequestID(ctx, outcome.result, call.correlationID)
@@ -125,6 +130,7 @@ func (call *toolCall) runChecks() *callOutcome {
 		call.rejectEmptyCommand,
 		call.rejectUnauthorizedCaller,
 		call.rejectRemovedHost,
+		call.enforceCommandLimits,
 		call.rejectMissingReason,
 		call.resolveExecutionConfig,
 		call.rejectStealthHostCheck,

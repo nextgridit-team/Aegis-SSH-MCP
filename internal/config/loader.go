@@ -41,6 +41,20 @@ const DefaultMaxOutputBytes = 64 * 1024
 // unbounded memory sink.
 const MaxOutputBytesLimit = 16 * 1024 * 1024
 
+// DefaultMaxCommandsPerMinute is the per-host, per-caller command budget for a
+// rolling minute applied when a host config does not set
+// max_commands_per_minute.  An interactive agent sends a handful of commands a
+// minute, so 30 leaves room for ordinary work while a runaway loop still stops
+// at 30 sessions a minute.
+const DefaultMaxCommandsPerMinute = 30
+
+// DefaultMaxConcurrentCommands is the number of commands one caller may run at
+// the same time on one host when a host config does not set
+// max_concurrent_commands.  One agent rarely runs more than one command for a
+// host at once; 4 allows parallel tool calls while bounding the SSH sessions
+// opened together, each of them further bounded by command_timeout_seconds.
+const DefaultMaxConcurrentCommands = 4
+
 // ConfigType controls whether a config targets one fixed host or accepts the
 // SSH host as a tool-call argument.
 type ConfigType string
@@ -86,6 +100,17 @@ type HostConfig struct {
 	// the gateway retains and returns for a single command.  Excess bytes are
 	// discarded at capture time and the response is marked as truncated.
 	MaxOutputBytes int `json:"max_output_bytes,omitempty"`
+
+	// MaxCommandsPerMinute bounds how many commands one caller key may send
+	// for this host within a rolling minute.  Refused commands count.  The
+	// unset value (0) takes DefaultMaxCommandsPerMinute; a negative value is
+	// refused.
+	MaxCommandsPerMinute int `json:"max_commands_per_minute,omitempty"`
+
+	// MaxConcurrentCommands bounds how many commands one caller key may run
+	// at the same time for this host.  The unset value (0) takes
+	// DefaultMaxConcurrentCommands; a negative value is refused.
+	MaxConcurrentCommands int `json:"max_concurrent_commands,omitempty"`
 
 	StealthMode  bool   `json:"stealth_mode"`
 	FakeResponse string `json:"fake_response"`
@@ -269,6 +294,18 @@ func (h *HostConfig) Validate() error {
 	}
 	if h.MaxOutputBytes > MaxOutputBytesLimit {
 		return fmt.Errorf("max_output_bytes must not exceed %d", MaxOutputBytesLimit)
+	}
+	if h.MaxCommandsPerMinute == 0 {
+		h.MaxCommandsPerMinute = DefaultMaxCommandsPerMinute
+	}
+	if h.MaxCommandsPerMinute < 0 {
+		return fmt.Errorf("max_commands_per_minute must not be negative")
+	}
+	if h.MaxConcurrentCommands == 0 {
+		h.MaxConcurrentCommands = DefaultMaxConcurrentCommands
+	}
+	if h.MaxConcurrentCommands < 0 {
+		return fmt.Errorf("max_concurrent_commands must not be negative")
 	}
 	if len(h.APIKeys) > 0 {
 		seen := make(map[string]struct{}, len(h.APIKeys))
