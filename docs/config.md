@@ -5,10 +5,10 @@ This guide explains the JSON files in `configs/` and what each option does.
 The important model is:
 
 - one `.json` file = one fixed host config or one dynamic host profile
-- one config = one MCP endpoint
+- one config = one host surface (Streamable HTTP and legacy SSE endpoints)
 - one config = one SSH command tool (`aegis_ssh_<alias>`) and its check tool (`aegis_check_<alias>`)
 - one config = one rule profile assignment
-- one config = one set of bearer tokens for that endpoint
+- one config = one set of bearer tokens for that host surface
 
 ## What a Host Config Controls
 
@@ -19,6 +19,7 @@ Each host config tells Aegis:
 - which rule profile to enforce
 - whether every tool call must explain why a command is sent
 - whether the full command text is recorded in the audit log
+- whether the call's request ID is sent to the host as the `AEGIS_REQ` environment variable
 - how many commands one caller key may send per minute and run at the same time
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
@@ -379,6 +380,42 @@ Example:
 "log_commands": true
 ```
 
+### `send_request_id`
+
+Optional.
+
+Default:
+
+```json
+false
+```
+
+When true, Aegis sends the call's correlation ID to the server as the environment variable `AEGIS_REQ` with the SSH session, through the SSH protocol's own environment request before the command starts. It is off by default, and existing host configs keep working unchanged.
+
+Behavior:
+
+- the command text is never changed for it: no prefix, no wrapper and no extra shell, so the rules check exactly the text that runs
+- the variable carries only the request ID: no reason, caller, token or host name
+- the SSH environment request only takes effect when the server allows the variable, so the target host's `sshd_config` must contain:
+
+  ```text
+  AcceptEnv AEGIS_REQ
+  ```
+
+  and the SSH service must be reloaded after that change
+- when the server refuses the variable (for example because `AcceptEnv` does not list it), the command still runs and the audit record adds `"request_id_delivery": "refused"`; when the server accepts it the record adds `"request_id_delivery": "accepted"`. A record never says `accepted` when the server did not accept the variable
+- `request_id_delivery` is written on the PASS record of an executed command; a refused, failed or cancelled call is recorded by its `decision` and does not carry the field
+- the environment request is part of session setup, so it is bounded by `timeout_seconds` and by caller cancellation
+- the check tool `aegis_check_<alias>` never connects and never sends the variable
+- what the variable proves and what not: inside the command's environment, `AEGIS_REQ` links what the machine did to the gateway's audit record for the call. It does not prove the command came through Aegis: a person with access to the server can set `AEGIS_REQ` as well, and the value carries neither the caller nor the agent's reason. Use it to correlate logs, not to authorize
+- a changed value takes effect after the config reload without a restart
+
+Example:
+
+```json
+"send_request_id": true
+```
+
 ### `timeout_seconds`
 
 Optional.
@@ -672,7 +709,7 @@ Important behavior:
 
 ### `api_keys`
 
-Optional for `stdio`, but effectively required for `sse`.
+Optional for `stdio`, but effectively required for the HTTP transport.
 
 This is the list of bearer tokens allowed to access this host's MCP endpoint.
 
@@ -691,20 +728,21 @@ Important behavior:
 - blank entries are removed
 - duplicate entries inside the same config are deduplicated
 - a token can belong to only one host config
-- SSE startup requires at least one configured token somewhere in the config set
-- if a host has no `api_keys`, nothing can authenticate to that host's SSE endpoint
+- HTTP transport startup requires at least one configured token somewhere in the config set
+- if a host has no `api_keys`, nothing can authenticate to that host's HTTP endpoints
+- every Streamable HTTP request re-validates the token against the live config and must carry it in the `Authorization` header; a session ID alone gives no access
 - every SSE request re-validates the token against the live config, so removing a token and letting the watcher reload the config revokes it immediately, including sessions that were already open
 - audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged, and config errors identify a token only by that label
 
 Clients must send these values as:
 
 ```text
-Authorization: Bearer YOUR_TOKEN
+Authorization: Bearer <token>
 ```
 
 ## Endpoint Mapping
 
-Each host config creates one host-scoped endpoint.
+Each host config creates one Streamable HTTP endpoint and one legacy SSE endpoint on the same port.
 
 Example:
 
@@ -715,7 +753,8 @@ Example:
 Produces:
 
 ```text
-http://localhost:8443/mcp/my-server/sse
+http://localhost:8443/mcp/my-server/http    (Streamable HTTP, recommended for new clients)
+http://localhost:8443/mcp/my-server/sse     (legacy SSE, unchanged)
 ```
 
 And if the alias needs sanitizing:
@@ -727,10 +766,33 @@ And if the alias needs sanitizing:
 Produces:
 
 ```text
+http://localhost:8443/mcp/prod_box/http
 http://localhost:8443/mcp/prod_box/sse
 ```
 
-Requests to `/mcp/<alias>/sse` or `/mcp/<alias>/message` for an alias that is not configured receive the same authentication response as a configured alias until a valid bearer token for that endpoint is presented.
+Requests to `/mcp/<alias>/http`, `/mcp/<alias>/sse` or `/mcp/<alias>/message` for an alias that is not configured receive the same authentication response as a configured alias until a valid bearer token for that endpoint is presented.
+
+## Origin Header and Browser Clients
+
+Every request that carries an `Origin` header is checked against:
+
+- the origin of `AEGIS_SSE_BASE_URL`, and
+- any origins listed in `AEGIS_SSE_ALLOWED_ORIGINS` (comma-separated, for example `https://chat.example.com,https://console.example.com`).
+
+A request with a missing, malformed, `null` or unlisted `Origin` is answered `403 Forbidden` before authentication. Each allowed entry must be a bare `http://` or `https://` origin (scheme, host and optional port; no path, wildcard or trailing slash); a malformed entry fails startup.
+
+What this means for browser clients: browser fetch and EventSource requests always send `Origin`. Previously the gateway answered every origin with wildcard CORS headers, so any web page could call a loopback-published gateway from the browser. That is the DNS-rebinding risk the MCP specification asks servers to close. After upgrading, a browser client page served from another origin (for example a web chat UI on `http://localhost:3000`) is refused until you add its origin to `AEGIS_SSE_ALLOWED_ORIGINS`. A page served from the `AEGIS_SSE_BASE_URL` origin works without extra configuration. Non-browser MCP clients (CLI tools, server-side connectors) send no `Origin` header and keep working unchanged.
+
+## Streamable HTTP Sessions and Limits
+
+- `POST /mcp/<alias>/http` with an `initialize` request returns an `Mcp-Session-Id` response header. Later POST, GET and DELETE requests must send that header and a valid bearer token for the same host.
+- The session belongs to the host alias and the caller token that created it. Another key of the same host or a session ID without a token is refused.
+- `DELETE /mcp/<alias>/http` ends the session; later requests with that session ID receive `404`.
+- At most `64` concurrent sessions are kept per host endpoint; a new `initialize` beyond the limit receives `503 Service Unavailable` with `Retry-After: 30`.
+- An idle session expires after `30` minutes; a held listening stream ends when its session expires or when the server shuts down.
+- Request bodies are capped at `1 MiB`; a larger POST receives `413 Request Entity Too Large`. Legacy SSE message POSTs remain bounded by the MCP SDK default (`4 MiB`).
+- The listener reads request headers within `10s` and closes idle keep-alive connections after `120s`. Command execution stays bounded by the host's `timeout_seconds` and `command_timeout_seconds`.
+- Closing the connection while a command runs still cancels the command and records `CANCELLED`.
 
 ## Client Connection Examples
 
@@ -745,19 +807,42 @@ For a host config like:
 }
 ```
 
-the client should connect to:
+the recommended endpoint for new clients is:
 
 ```text
-http://localhost:8443/mcp/docker/sse
+http://localhost:8443/mcp/docker/http
 ```
 
-and send:
+### Streamable HTTP Client Example
 
-```text
-Authorization: Bearer change-me-docker-key
+```json
+{
+  "mcpServers": {
+    "aegis-docker": {
+      "type": "http",
+      "url": "http://localhost:8443/mcp/docker/http",
+      "headers": {
+        "Authorization": "Bearer change-me-docker-key"
+      }
+    }
+  }
+}
 ```
 
 ### Quick Reachability Check
+
+Streamable HTTP initialize request (the response carries `Mcp-Session-Id` for later requests):
+
+```bash
+curl -i \
+  -H "Authorization: Bearer change-me-docker-key" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl-check","version":"1"}}}' \
+  http://localhost:8443/mcp/docker/http
+```
+
+Legacy SSE check (unchanged):
 
 ```bash
 curl -i -N \
@@ -765,7 +850,7 @@ curl -i -N \
   http://localhost:8443/mcp/docker/sse
 ```
 
-### LibreChat Example
+### LibreChat Example (Legacy SSE)
 
 ```yaml
 mcpSettings:
@@ -784,9 +869,10 @@ mcpServers:
 
 If you want one client or agent to access multiple hosts, add one MCP entry per host alias and token.
 
-For a dynamic config, the endpoint still follows the config alias:
+For a dynamic config, the endpoints still follow the config alias:
 
 ```text
+http://localhost:8443/mcp/linux-dynamic/http
 http://localhost:8443/mcp/linux-dynamic/sse
 ```
 

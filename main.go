@@ -99,12 +99,13 @@ func startServer(srv *aegismcp.AegisServer, transport string) error {
 			return err
 		}
 		return srv.StartSSE(aegismcp.SSEConfig{
-			Addr:        envOrDefault("AEGIS_SSE_ADDR", ":8443"),
-			BaseURL:     strings.TrimSpace(os.Getenv("AEGIS_SSE_BASE_URL")),
-			BasePath:    envOrDefault("AEGIS_SSE_BASE_PATH", "/mcp"),
-			TLSCertFile: strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_CERT_FILE")),
-			TLSKeyFile:  strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_KEY_FILE")),
-			DisableTLS:  disableTLS,
+			Addr:           envOrDefault("AEGIS_SSE_ADDR", ":8443"),
+			BaseURL:        strings.TrimSpace(os.Getenv("AEGIS_SSE_BASE_URL")),
+			BasePath:       envOrDefault("AEGIS_SSE_BASE_PATH", "/mcp"),
+			TLSCertFile:    strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_CERT_FILE")),
+			TLSKeyFile:     strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_KEY_FILE")),
+			DisableTLS:     disableTLS,
+			AllowedOrigins: allowedOriginsFromEnv(),
 		})
 	default:
 		return fmt.Errorf("unsupported AEGIS_TRANSPORT %q", transport)
@@ -159,4 +160,20 @@ func envBool(key string) (bool, error) {
 		return false, fmt.Errorf("invalid boolean value for %s: %q", key, raw)
 	}
 	return value, nil
+}
+
+// allowedOriginsFromEnv reads the comma-separated AEGIS_SSE_ALLOWED_ORIGINS
+// list. Empty entries are kept so start-up validation reports the malformed
+// value instead of silently dropping it.
+func allowedOriginsFromEnv() []string {
+	raw := strings.TrimSpace(os.Getenv("AEGIS_SSE_ALLOWED_ORIGINS"))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	for _, part := range parts {
+		origins = append(origins, strings.TrimSpace(part))
+	}
+	return origins
 }

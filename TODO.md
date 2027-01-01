@@ -14,7 +14,7 @@ _Objective: Pass the identity of the request from your Docker container to the t
 
 |**Task**|**Implementation**|**Why (NSA Alignment)**|
 |---|---|---|
-|**Env Variable Injection**|**SSH:** Pass `AEGIS_REQ=<UUID>` via the `ssh` command prefix (e.g., `AEGIS_REQ=... ssh host "cmd"`). **API:** Pass as an HTTP header `X-Aegis-Req-ID: <UUID>`.|**Traceability:** Links the agent’s high-level command to the low-level system action without custom code on the target.|
+|**Env Variable Injection** (done)|**SSH:** Offer `AEGIS_REQ=<correlation_id>` to the server with the SSH session through the SSH protocol's own environment request, before the command starts (per-host `send_request_id` setting, off by default; the command text is not changed and the server allows it with `AcceptEnv AEGIS_REQ`). **API:** Pass as an HTTP header `X-Aegis-Req-ID: <UUID>`.|**Traceability:** Links the agent’s high-level command to the low-level system action without custom code on the target.|
 |**Context Logging**|Log the `UUID` alongside the "Agent Intent" (User prompt/Tool goal) in your `docker logs` output.|**Accountability:** Provides the _reasoning_ for the action, which system logs alone cannot provide.|
 
 #### Phase 3: Infrastructure Visibility (The "Target Setup")

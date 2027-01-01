@@ -10,7 +10,8 @@ import (
 // executeCommand runs the validated command in one SSH session and turns the
 // result or error into the call's final outcome.
 func (call *toolCall) executeCommand(cmd validatedCommand) callOutcome {
-	result, err := sshexec.ExecuteContext(call.ctx, call.execCfg, cmd.normalized)
+	ctx := sshexec.WithRequestID(call.ctx, call.correlationID)
+	result, err := sshexec.ExecuteContext(ctx, call.execCfg, cmd.normalized)
 	if err != nil {
 		entry := audit.Entry{
 			OperationClass: call.operationClass,
@@ -30,9 +31,10 @@ func (call *toolCall) executeCommand(cmd validatedCommand) callOutcome {
 	return callOutcome{
 		result: mcp.NewToolResultText(formatOutput(result)),
 		entry: audit.Entry{
-			OperationClass: call.operationClass,
-			Decision:       "PASS",
-			ExitCode:       result.ExitCode,
+			OperationClass:    call.operationClass,
+			Decision:          "PASS",
+			ExitCode:          result.ExitCode,
+			RequestIDDelivery: string(result.RequestIDDelivery),
 		},
 	}
 }

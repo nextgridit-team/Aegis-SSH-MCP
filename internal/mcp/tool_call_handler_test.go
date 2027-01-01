@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -40,7 +39,7 @@ func assertToolText(t *testing.T, res *mcpsdk.CallToolResult, want string) {
 	}
 }
 
-func assertAuditRecord(t *testing.T, buf *bytes.Buffer, want map[string]any) {
+func assertAuditRecord(t *testing.T, buf interface{ String() string }, want map[string]any) {
 	t.Helper()
 
 	entries := decodeAudit(t, buf)
