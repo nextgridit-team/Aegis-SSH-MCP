@@ -18,18 +18,19 @@
     "^docker\\s+(ps|images|stats|logs|inspect|info|version|network\\s+ls|volume\\s+ls)(\\s+.*)?$",
     "^docker\\s+compose\\s+(ps|logs|config)(\\s+.*)?$",
     "^systemctl\\s+(status|is-active|is-enabled)\\s+\\S+(\\s+.*)?$",
-    "^journalctl\\s+\\S+(\\s+.*)?$",
+    "^journalctl(?: (?:-[abexqrlkmN]+|-[abexqrlkmN]*[unopStTgF](?:\\S+|\\s+(?:\\S+|'[^']*'))|-b -?[0-9]+|--(?:dmesg|system|user|merge|no-pager|full|utc|reverse|catalog|pager-end|quiet|all|disk-usage|list-boots|no-hostname|verify|no-full|show-cursor|no-show-cursor)|--(?:unit|lines|output|priority|since|until|identifier|exclude-identifier|grep|field|output-fields|boot)(?:=|\\s+)(?:\\S+|'[^']*')))+$",
     "^df(\\s+.*)?$",
     "^free(\\s+.*)?$",
     "^uptime(\\s+.*)?$",
     "^uname(\\s+--?[A-Za-z][A-Za-z0-9-]*)*$",
     "^hostname(\\s+(-[aAdfhisIyV]+|--(alias|all-fqdns|domain|fqdn|long|ip-address|all-ip-addresses|short|yp|nis|help|version)))*$",
     "^date(\\s+(?:-u|--utc|-R|--rfc-email|--rfc-3339=\\S+|-I[A-Za-z0-9-]*|--iso-8601(?:=\\S+)?|--help|--version|\\+[^\\s']*|'\\+[^']*'|--date=\\S+|'--date=[^']*'|(?:-d|--date)\\s+(?:\\S+|'[^']*')))*$",
-    "^ls\\s+\\S+(\\s+.*)?$",
+    "^ls(?: -[A-Za-z]+)*(?: /var/log(?:/(?:[^./\\s]|\\.[^./\\s])[^/\\s]*)*/?)$|^ls(?: -[A-Za-z]+)+$",
     "^cat\\s+/var/log/\\S+$",
     "^top\\s+-b\\s+-n\\s+1$"
   ],
   "blacklist_regex": [
+    "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
     "rm\\s",
     "rmdir\\s",
     "mkfs",
@@ -63,6 +64,7 @@
     "socat\\s",
     "mkfifo",
     "mknod",
-    "exec\\s"
+    "exec\\s",
+    "^docker\\s+compose\\b.*\\s(--output(=|\\s|$)|-[A-Za-z]*o)"
   ]
 }

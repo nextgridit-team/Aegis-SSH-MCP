@@ -7,10 +7,10 @@
   "whitelist_regex": [
     "^systemctl\\s+(status|show|cat|is-active|is-enabled|list-units|list-unit-files)(\\s+.*)?$",
     "^systemctl\\s+(start|stop|restart|reload|try-restart|reload-or-restart|enable|disable)\\s+\\S+(\\s+\\S+)*$",
-    "^journalctl(\\s+.*)?$"
+    "^journalctl(?: (?:-[abexqrlkmN]+|-[abexqrlkmN]*[unopStTgF](?:\\S+|\\s+(?:\\S+|'[^']*'))|-b -?[0-9]+|--(?:dmesg|system|user|merge|no-pager|full|utc|reverse|catalog|pager-end|quiet|all|disk-usage|list-boots|no-hostname|verify|no-full|show-cursor|no-show-cursor)|--(?:unit|lines|output|priority|since|until|identifier|exclude-identifier|grep|field|output-fields|boot)(?:=|\\s+)(?:\\S+|'[^']*')))*$"
   ],
   "blacklist_regex": [
-    "^journalctl(\\s+.*)?\\s(-f|--follow|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(\\s|$)",
+    "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
     "^systemctl\\s+(halt|poweroff|reboot|kexec|suspend|hibernate|hybrid-sleep|rescue|emergency|default|isolate|mask|unmask|preset|preset-all|link|switch-root|edit|set-default|set-property|revert|daemon-reexec)(\\s|$)",
     ";",
     "&&",

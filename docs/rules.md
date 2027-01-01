@@ -28,14 +28,50 @@ The repo ships with these starter profiles:
 - `proxmox-readonly` for Proxmox VE inventory, cluster, guest, and storage inspection
 - `proxmox-ops` for Proxmox VE guest lifecycle operations and service control
 - `docker-readonly` for Docker host and container inspection
-- `docker-ops` for Docker administration on a Docker host
+- `docker-ops` for Docker inspection and lifecycle actions on existing containers and images
 - `systemd-ops` for service restarts, status checks, and journal access
 - `kubernetes-readonly` for safe `kubectl` inspection and log retrieval
 - `network-diagnostics` for routing, sockets, DNS, and reachability checks
 - `logs-readonly` for `journalctl` and `/var/log` inspection
 - `package-readonly` for installed-package and repo metadata queries
+- `linux-firewall-readonly` for Linux host firewall inspection with `nft`, `iptables`/`ip6tables`, and `firewalld`
+- `panos-readonly` for PAN-OS operational-mode system, session, rule hit count, interface, and routing inspection
+- `opnsense-readonly` for pf inspection through the OPNsense root shell
+
+In `logs-readonly`, the `find` form accepts a path under `/var/log`, a `-maxdepth` depth, and a small set of read-only tests and actions: `-name`, `-iname`, `-path`, `-ipath`, `-type`, `-mtime`, `-mmin`, `-size`, `-user`, `-group`, `-perm`, `-empty`, `-print` and `-print0`. Other options, further path operands and other actions are refused. A host that used a different `find` form receives a refusal and should restrict the request to the listed tests.
 
 In `readonly-safe`, `env` and `printenv` are accepted only on their own, with no arguments; a request that passes arguments or names to either is refused.
+
+In the bundled Linux, Proxmox, systemd and log profiles, log queries accept only the selectors and output options listed in the profile, and directory listings accept short flags and paths under `/var/log`. The hardware inventory entry in `readonly-safe` accepts only its listed query options, and the Kubernetes read verbs refuse manifest selection options. A request outside those forms is refused; a host that used a different form should restrict the request to the listed options and paths.
+
+## Docker Profiles and Host Privilege
+
+Docker socket access is root-equivalent: a member of the `docker` group can start a privileged container, mount any host directory into a container, and so read or change anything on the host. Treat any SSH account in the `docker` group, and any Aegis token allowed to run `docker` on that host, as full root on that host. Use the Docker profiles only on a dedicated host or virtual machine where that level of access is intended.
+
+`docker-ops` allows a fixed list of subcommands and options, and every allow pattern is anchored at both ends:
+
+- Inspection and read-only commands: `docker ps`, `images`, `inspect`, `logs`, `info`, `version`, `stats`, `top`, `port`, `diff`, `history`; `docker image ls|inspect|history`; `docker container ls|inspect|logs|stats|top|port|diff`; `docker network ls|inspect`; `docker volume ls|inspect`; `docker system df|info`.
+- Lifecycle actions on existing containers and images: `docker start`, `stop`, `restart`, `kill`, `pause`, `unpause`, `rm`, `rmi`, `pull`, `tag`; and the matching `docker container` and `docker image` forms.
+- Read-only Compose commands: `docker compose ps|logs|config|version|ls` and `docker-compose ps|logs|config|version`, with optional `-f`/`--file`, `-p`/`--project-name` and `--project-directory` project selection before the subcommand.
+- Docker unit service control: `systemctl start|stop|restart|status|enable|disable|reload docker` (or `docker.service`).
+
+`docker-ops` refuses commands that create or enter containers, copy files between containers and the host, build images, manage plugins, deploy Swarm services or stacks, or select another Docker daemon (`-H`, `--host`, `--context`, `--config` and short forms), whether those options come before or after a subcommand. Mount, volume, device, capability, namespace and privileged options are also refused, as are the Compose output option and the container checkpoint options.
+
+`docker-readonly` accepts Docker and Compose inspection commands and refuses Compose options that write rendered output to a path.
+
+If an operator needs an action this profile now refuses, such as `docker run`, `docker exec` or `docker compose up`, do not widen the bundled profile for every host. Run the action directly on the host as an operator, or add a separate custom rule profile in `rules/` that allows only the exact commands that host needs, keeping in mind that Docker group access is root-equivalent.
+
+## Firewall Profiles
+
+The gateway opens one short SSH session per call, runs one validated command without a PTY and without an interactive shell, and closes the session. A firewall fits when its operational CLI runs a single command over a one-shot SSH exec.
+
+The bundled read-only firewall profiles are:
+
+- `panos-readonly` covers PAN-OS operational mode with pinned `show` shapes only: `show system info`, `show system resources`, `show system uptime`, `show system disk-space`, `show session info`, `show session all`, `show rule-hit-count vsys vsys-name <name> rule-base security rules all`, `show interface all|logical|physical|hardware`, and `show routing route|fib`. Configuration, `set`, `commit`, `debug`, `request` and `clear` shapes are refused, and PAN-OS `| match` piping is not accepted because it is outside the gateway's pipeline filter set.
+- `linux-firewall-readonly` covers read-only Linux host firewall inspection: `nft list ruleset`, `nft list tables`, `nft list table <family> <table>`, `nft list chain <family> <table> <chain>`, `iptables`/`ip6tables` with optional `-t <table>` then `-L` or `-S` with an optional chain name and at most one `-n` and one `-v` in either order, and `firewall-cmd` with one read-only query option (`--state`, `--list-all`, `--list-all-zones`, `--get-active-zones`, `--get-default-zone`, `--get-zones`, `--list-services`, `--list-ports`, `--list-rich-rules`). `--permanent`, `--reload`, `firewall-offline-cmd`, and flush, zero, policy, append or insert shapes are refused.
+- `opnsense-readonly` covers pf inspection through the OPNsense root login shell: `pfctl -si`, `pfctl -sr`, `pfctl -st`, `pfctl -T show`, and `pfctl -t <table> -T show`. The OPNsense root shell (`opnsense-shell`) passes a `-c` command to `csh`, so the one-shot SSH exec model works when root SSH login is enabled. Flush, load, enable, disable, table mutation and state-kill shapes are refused.
+
+Change-making firewall commands (rule edits, reloads, commits, table changes, counter resets) are deliberately excluded from these read-only profiles. Firewalls whose CLI requires an interactive PTY session, such as Cisco IOS/ASA-style CLIs and the pfSense SSH menu, do not fit the one-command, no-PTY execution model and are out of scope.
 
 ## How Aegis Applies Rules
 
@@ -67,7 +103,7 @@ A rule file looks like this:
     "^(|/etc/hostname)$"
   ],
   "whitelist_regex": [
-    "^ls(\\s+.*)?$",
+    "^ls( -l)?$",
     "^cat\\s+/etc/hostname$"
   ],
   "executable_blacklist_regex": [
@@ -85,6 +121,8 @@ A rule file looks like this:
 ```
 
 ## Supported Fields
+
+Only the fields listed below are accepted. A field name that is not listed is an error when the file is loaded, a field that appears more than once in the same file (in any letter case) is also an error, and a rule reload that fails keeps the previously loaded profiles active. Every entry in a pattern list must be a non-empty regular expression; an empty or blank entry is refused when the file loads, while a deliberate catch-all such as `.*` stays accepted as an explicit choice.
 
 ### `profile_name`
 
@@ -184,6 +222,17 @@ Example:
 
 This is where you block shell chaining, redirects, or dangerous full-command patterns.
 
+### `allow_all_commands`
+
+Optional.
+Default: `false`.
+
+A profile must include at least one non-empty whitelist array: `whitelist_regex`, `executable_whitelist_regex` or `arguments_whitelist_regex`. A profile without any whitelist patterns is refused when it loads. To author a profile that intentionally restricts by blacklist only, set this field to `true` to state that choice explicitly. Blacklist checks still run first and still block matching commands.
+
+```json
+"allow_all_commands": true
+```
+
 ## Validation Order
 
 This is the exact order Aegis uses:
@@ -199,7 +248,8 @@ Important behavior:
 
 - Blacklists always run before whitelists.
 - If a whitelist section exists and nothing matches, the command is blocked.
-- If a whitelist section is empty or omitted, that layer does not restrict anything.
+- Within a whitelist layer, an empty or omitted array adds no restriction from that layer.
+- A profile must contain at least one non-empty whitelist array unless it sets `allow_all_commands` to `true`.
 - Whitelist patterns must match the complete value, so they start with `^` and end with `$`. List the operands a command may take inside the pattern; do not stop a pattern after the command name.
 - Any command argument that contains a `..` path segment is refused for every profile before the profile rules are checked. This includes a value written after `=`. Use an absolute path without parent-directory segments instead.
 
@@ -208,10 +258,10 @@ Important behavior:
 Every bundled profile uses whitelist patterns anchored at both ends. Each pattern names the subcommand, options, and operands it accepts:
 
 - A command that takes no arguments ends at `$`, for example `^whoami$`.
-- A command with flags or operands lists them in the pattern, for example `^df(\\s+.*)?$` or `^ls\\s+\\S+(\\s+.*)?$`.
+- A command with flags or operands lists them in the pattern, for example `^df(\\s+.*)?$` or `^ls(?: -[A-Za-z]+)* /var/log(?:/\\S*)?$`.
 - A single-path command lists one path operand, for example `^cat\\s+/var/log/\\S+$`. Extra operands are refused.
-- `hostname` accepts only read-only options, not a new name; `date` accepts only display options; `ip` accepts only read-only `show`, `list`, and `get` forms.
-- In `logs-readonly`, `find` runs only under `/var/log` with `-maxdepth N` followed by the allowed predicates `-type`, `-name`, `-iname`, `-mtime`, and `-size`, with no further path operands. A `-name` or `-iname` value with a space can be written as one quoted word (for example `-name 'auth log'` or `-name "a 'quoted' log"`); the value carries no `/`. `grep` and `zgrep` accept short option flags and one search term before the required `/var/log` path, and refuse pattern-file options. A multi-word search term is one quoted word, for example `grep "connection refused" /var/log/syslog` or `grep "user's login" /var/log/syslog`; a search term cannot begin with `-`, and any further operand before the `/var/log` path is refused.
+- `hostname` accepts only read-only options, not a new name; `date` accepts only display options; `ip` accepts only read-only `show`, `list`, and `get` forms. In the Linux, Proxmox, systemd and log profiles, `journalctl` accepts only the selectors and output options named in its pattern, and `ls` accepts short flags and paths under `/var/log`.
+- In `logs-readonly`, `find` runs only under `/var/log` with `-maxdepth N` followed by the allowed predicates `-name`, `-iname`, `-path`, `-ipath`, `-type`, `-mtime`, `-mmin`, `-size`, `-user`, `-group`, `-perm`, `-empty`, `-print`, and `-print0`, with no further path operands. A `-name` or `-iname` value with a space can be written as one quoted word (for example `-name 'auth log'` or `-name "a 'quoted' log"`); the value carries no `/`. `grep` and `zgrep` accept short option flags and one search term before the required `/var/log` path, and refuse pattern-file options. A multi-word search term is one quoted word, for example `grep "connection refused" /var/log/syslog` or `grep "user's login" /var/log/syslog`; a search term cannot begin with `-`, and any further operand before the `/var/log` path is refused.
 
 If a host previously ran a command with extra operands, an option form outside the pattern, or a relative path containing `..`, the profile now refuses it. Use the exact documented operands and an absolute path under the allowed directory.
 
@@ -320,6 +370,8 @@ Better:
 
 ### Leaving an allow pattern open at the end
 
+An allow pattern with an open tail or without an end anchor accepts operands you did not name. Anchor the pattern at both ends and list the options and path forms the command may use, as the bundled profiles do for log queries, directory listings and inventory queries.
+
 Bad:
 
 ```json
@@ -334,7 +386,7 @@ Better:
 
 ```json
 "whitelist_regex": [
-  "^ls(\\s+.*)?$",
+  "^ls(?: -[A-Za-z]+)* /var/log(?:/\\S*)?$",
   "^whoami$"
 ]
 ```
@@ -371,7 +423,8 @@ That means:
 
 - editing a rule file updates the active rule set
 - removing a rule file removes that profile from memory
-- invalid JSON or invalid regex patterns cause rule loading to fail
+- invalid JSON, unknown fields, repeated fields, empty or invalid regex patterns, or a missing whitelist cause rule loading to fail
+- a failed reload keeps the previously active rule set in place
 
 If a rule file fails to load, fix the syntax and save it again.
 
@@ -380,7 +433,7 @@ If a rule file fails to load, fix the syntax and save it again.
 If a command is blocked:
 
 1. Check which `rule_profile` the host config uses.
-2. Look at the Aegis error message. It tells you which layer failed.
+2. Look at the Aegis error message. It names the layer that failed, and for a pipeline filter the segment and the argument position; it does not repeat the rejected option or executable text.
 3. Compare the requested command to the normalized command shape your regex expects.
 4. Tighten the allowlist first, then add blacklist coverage for obvious escape paths.
 

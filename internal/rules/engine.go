@@ -3,8 +3,10 @@
 package rules
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"sync"
 
 	"aegis-ssh-mcp/internal/command"
+	"aegis-ssh-mcp/internal/strictjson"
 )
 
 // Profile is the in-memory representation of a rules/*.json security profile.
@@ -24,6 +27,10 @@ type Profile struct {
 	ExecutableBlacklistRegex []string `json:"executable_blacklist_regex"`
 	ArgumentsWhitelistRegex  []string `json:"arguments_whitelist_regex"`
 	ArgumentsBlacklistRegex  []string `json:"arguments_blacklist_regex"`
+
+	// AllowAllCommands states explicitly that a profile has no whitelist and
+	// intends to allow every command that does not match a blacklist pattern.
+	AllowAllCommands bool `json:"allow_all_commands"`
 
 	compiledWhitelist           []*regexp.Regexp
 	compiledBlacklist           []*regexp.Regexp
@@ -37,6 +44,11 @@ type Profile struct {
 type ValidationResult struct {
 	Passed bool
 	Reason string
+	// ExecutableWhitelisted reports whether the command's executable matched
+	// an executable allow pattern in the profile before any later check
+	// failed.  A caller that records the executable in a log may record the
+	// name only when this is true or Passed is true.
+	ExecutableWhitelisted bool
 }
 
 type commandView struct {
@@ -114,58 +126,78 @@ func loadProfile(path string) (*Profile, error) {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 
-	var p Profile
-	if err := json.Unmarshal(data, &p); err != nil {
+	p, err := decodeProfile(data)
+	if err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	if strings.TrimSpace(p.ProfileName) == "" {
 		return nil, fmt.Errorf("rules file %s missing required field: profile_name", path)
 	}
 
-	for _, raw := range p.WhitelistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid whitelist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledWhitelist = append(p.compiledWhitelist, re)
+	if p.compiledWhitelist, err = compilePatterns(p.WhitelistRegex, "whitelist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.BlacklistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid blacklist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledBlacklist = append(p.compiledBlacklist, re)
+	if p.compiledBlacklist, err = compilePatterns(p.BlacklistRegex, "blacklist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ExecutableWhitelistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid executable whitelist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledExecutableWhitelist = append(p.compiledExecutableWhitelist, re)
+	if p.compiledExecutableWhitelist, err = compilePatterns(p.ExecutableWhitelistRegex, "executable whitelist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ExecutableBlacklistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid executable blacklist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledExecutableBlacklist = append(p.compiledExecutableBlacklist, re)
+	if p.compiledExecutableBlacklist, err = compilePatterns(p.ExecutableBlacklistRegex, "executable blacklist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ArgumentsWhitelistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid arguments whitelist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledArgumentsWhitelist = append(p.compiledArgumentsWhitelist, re)
+	if p.compiledArgumentsWhitelist, err = compilePatterns(p.ArgumentsWhitelistRegex, "arguments whitelist", path); err != nil {
+		return nil, err
 	}
-	for _, raw := range p.ArgumentsBlacklistRegex {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid arguments blacklist regex %q in %s: %w", raw, path, err)
-		}
-		p.compiledArgumentsBlacklist = append(p.compiledArgumentsBlacklist, re)
+	if p.compiledArgumentsBlacklist, err = compilePatterns(p.ArgumentsBlacklistRegex, "arguments blacklist", path); err != nil {
+		return nil, err
+	}
+
+	if !p.hasWhitelist() && !p.AllowAllCommands {
+		return nil, fmt.Errorf(
+			"rules file %s defines no whitelist patterns; add whitelist_regex, executable_whitelist_regex or arguments_whitelist_regex, or set allow_all_commands to true to allow every command that no blacklist matches",
+			path,
+		)
 	}
 
 	return &p, nil
+}
+
+func decodeProfile(data []byte) (Profile, error) {
+	if err := strictjson.RejectDuplicateKeys(data); err != nil {
+		return Profile{}, err
+	}
+	var p Profile
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return Profile{}, err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return Profile{}, fmt.Errorf("unexpected trailing content")
+	}
+	return p, nil
+}
+
+func compilePatterns(raws []string, field, path string) ([]*regexp.Regexp, error) {
+	compiled := make([]*regexp.Regexp, 0, len(raws))
+	for _, raw := range raws {
+		if strings.TrimSpace(raw) == "" {
+			return nil, fmt.Errorf("%s regex in %s must not be empty", field, path)
+		}
+		re, err := regexp.Compile(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s regex %q in %s: %w", field, raw, path, err)
+		}
+		compiled = append(compiled, re)
+	}
+	return compiled, nil
+}
+
+func (p *Profile) hasWhitelist() bool {
+	return len(p.compiledWhitelist) > 0 ||
+		len(p.compiledExecutableWhitelist) > 0 ||
+		len(p.compiledArgumentsWhitelist) > 0
 }
 
 // Validate runs the blacklist first, then the whitelist for the named profile.
@@ -190,17 +222,23 @@ func (e *Engine) Validate(profileName string, cmd *command.Parsed) ValidationRes
 		NormalizedArgs: cmd.NormalizedArgs,
 		Normalized:     cmd.Segments[0].Normalized,
 	}
-	if result := validateProfileCommand(profileName, profile, first, ""); !result.Passed {
-		return result
+	firstResult := validateProfileCommand(profileName, profile, first, "")
+	if !firstResult.Passed {
+		return firstResult
 	}
 
 	for i := 1; i < len(cmd.Segments); i++ {
 		if result := validatePipelineFilterSegment(cmd.Segments[i], i+1); !result.Passed {
+			result.ExecutableWhitelisted = firstResult.ExecutableWhitelisted
 			return result
 		}
 	}
 
-	return ValidationResult{Passed: true, Reason: "OK"}
+	return ValidationResult{
+		Passed:                true,
+		Reason:                "OK",
+		ExecutableWhitelisted: firstResult.ExecutableWhitelisted,
+	}
 }
 
 func validateProfileCommand(profileName string, profile *Profile, cmd commandView, scope string) ValidationResult {
@@ -213,7 +251,7 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		if re.MatchString(cmd.Executable) {
 			return ValidationResult{
 				Passed: false,
-				Reason: fmt.Sprintf("%s executable %q matches blacklist pattern /%s/", label, cmd.Executable, re.String()),
+				Reason: fmt.Sprintf("%s executable matches blacklist pattern /%s/", label, re.String()),
 			}
 		}
 	}
@@ -236,15 +274,15 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 	}
 
+	executableWhitelisted := false
 	if len(profile.compiledExecutableWhitelist) > 0 {
-		matched := false
 		for _, re := range profile.compiledExecutableWhitelist {
 			if re.MatchString(cmd.Executable) {
-				matched = true
+				executableWhitelisted = true
 				break
 			}
 		}
-		if !matched {
+		if !executableWhitelisted {
 			return ValidationResult{
 				Passed: false,
 				Reason: label + " executable does not match any whitelist pattern in profile " + profileName,
@@ -262,8 +300,9 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 		if !matched {
 			return ValidationResult{
-				Passed: false,
-				Reason: label + " arguments do not match any whitelist pattern in profile " + profileName,
+				Passed:                false,
+				Reason:                label + " arguments do not match any whitelist pattern in profile " + profileName,
+				ExecutableWhitelisted: executableWhitelisted,
 			}
 		}
 	}
@@ -278,13 +317,18 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 		if !matched {
 			return ValidationResult{
-				Passed: false,
-				Reason: label + " does not match any whitelist pattern in profile " + profileName,
+				Passed:                false,
+				Reason:                label + " does not match any whitelist pattern in profile " + profileName,
+				ExecutableWhitelisted: executableWhitelisted,
 			}
 		}
 	}
 
-	return ValidationResult{Passed: true, Reason: "OK"}
+	return ValidationResult{
+		Passed:                true,
+		Reason:                "OK",
+		ExecutableWhitelisted: executableWhitelisted,
+	}
 }
 
 func validatePipelineFilterSegment(seg command.Segment, position int) ValidationResult {
@@ -332,7 +376,7 @@ func validatePipelineFilterSegment(seg command.Segment, position int) Validation
 	default:
 		return ValidationResult{
 			Passed: false,
-			Reason: fmt.Sprintf("%s executable %q is not an allowed pipeline filter", scope, seg.Executable),
+			Reason: fmt.Sprintf("%s executable is not an allowed pipeline filter", scope),
 		}
 	}
 }
@@ -343,6 +387,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		position := i + 1
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			patternCount++
 			continue
@@ -356,7 +401,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 			if i >= len(args) {
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q requires a value", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d requires a value", scope, position),
 				}
 			}
 			continue
@@ -364,7 +409,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 			if strings.HasPrefix(arg, "--") {
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q is not allowed for grep pipeline filters", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d is not allowed for grep pipeline filters", scope, position),
 				}
 			}
 			for _, ch := range arg[1:] {
@@ -374,7 +419,7 @@ func validatePipelineGrep(seg command.Segment, scope string) ValidationResult {
 				default:
 					return ValidationResult{
 						Passed: false,
-						Reason: fmt.Sprintf("%s option %q is not allowed for grep pipeline filters", scope, arg),
+						Reason: fmt.Sprintf("%s option at argument %d is not allowed for grep pipeline filters", scope, position),
 					}
 				}
 			}
@@ -395,6 +440,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 	args := seg.Args
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		position := i + 1
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			return ValidationResult{
 				Passed: false,
@@ -407,7 +453,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 			if i >= len(args) {
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q requires a value", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d requires a value", scope, position),
 				}
 			}
 			continue
@@ -419,7 +465,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 		if strings.HasPrefix(arg, "--") {
 			return ValidationResult{
 				Passed: false,
-				Reason: fmt.Sprintf("%s option %q is not allowed for %s pipeline filters", scope, arg, seg.Executable),
+				Reason: fmt.Sprintf("%s option at argument %d is not allowed for %s pipeline filters", scope, position, seg.Executable),
 			}
 		}
 
@@ -434,7 +480,7 @@ func validatePipelineOptionOnly(seg command.Segment, scope string, allowedFlags 
 		if !validCombined {
 			return ValidationResult{
 				Passed: false,
-				Reason: fmt.Sprintf("%s option %q is not allowed for %s pipeline filters", scope, arg, seg.Executable),
+				Reason: fmt.Sprintf("%s option at argument %d is not allowed for %s pipeline filters", scope, position, seg.Executable),
 			}
 		}
 	}
@@ -448,6 +494,7 @@ func validatePipelineTR(seg command.Segment, scope string) ValidationResult {
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		position := i + 1
 		if strings.HasPrefix(arg, "-") && arg != "-" && operands == 0 {
 			switch arg {
 			case "-d", "-s", "-c":
@@ -455,7 +502,7 @@ func validatePipelineTR(seg command.Segment, scope string) ValidationResult {
 			default:
 				return ValidationResult{
 					Passed: false,
-					Reason: fmt.Sprintf("%s option %q is not allowed for tr pipeline filters", scope, arg),
+					Reason: fmt.Sprintf("%s option at argument %d is not allowed for tr pipeline filters", scope, position),
 				}
 			}
 		}

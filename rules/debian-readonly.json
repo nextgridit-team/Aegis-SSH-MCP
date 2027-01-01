@@ -27,11 +27,11 @@
     "^dpkg\\s+(-s|--status)\\s+\\S+$",
     "^systemctl\\s+(status|show|is-active|is-enabled|list-units|list-unit-files)(\\s+.*)?$",
     "^service\\s+\\S+\\s+status$",
-    "^journalctl(\\s+.*)?$",
+    "^journalctl(?: (?:-[abexqrlkmN]+|-[abexqrlkmN]*[unopStTgF](?:\\S+|\\s+(?:\\S+|'[^']*'))|-b -?[0-9]+|--(?:dmesg|system|user|merge|no-pager|full|utc|reverse|catalog|pager-end|quiet|all|disk-usage|list-boots|no-hostname|verify|no-full|show-cursor|no-show-cursor)|--(?:unit|lines|output|priority|since|until|identifier|exclude-identifier|grep|field|output-fields|boot)(?:=|\\s+)(?:\\S+|'[^']*')))*$",
     "^hostnamectl\\s+status(\\s+--(static|transient|pretty))*$",
     "^timedatectl\\s+status(\\s+--no-pager)*$",
     "^lsb_release\\s+-a$",
-    "^ls(\\s+.*)?$",
+    "^ls(?: -[A-Za-z]+)*(?: /var/log(?:/(?:[^./\\s]|\\.[^./\\s])[^/\\s]*)*/?)?$",
     "^cat\\s+/etc/(os-release|debian_version|issue|issue\\.net)$",
     "^cat\\s+/var/log/\\S+$",
     "^uname(\\s+--?[A-Za-z][A-Za-z0-9-]*)*$",
@@ -43,7 +43,7 @@
     "^whoami$"
   ],
   "blacklist_regex": [
-    "^journalctl(\\s+.*)?\\s(-f|--follow|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(\\s|$)",
+    "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
     ";",
     "&&",
     "\\|\\|",

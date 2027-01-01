@@ -1,0 +1,23 @@
+{
+  "profile_name": "panos-readonly",
+  "executable_whitelist_regex": [
+    "^show$"
+  ],
+  "whitelist_regex": [
+    "^show system (info|resources|uptime|disk-space)$",
+    "^show session (info|all)$",
+    "^show rule-hit-count vsys vsys-name [A-Za-z0-9][A-Za-z0-9_-]* rule-base security rules all$",
+    "^show interface (all|logical|physical|hardware)$",
+    "^show routing (route|fib)$"
+  ],
+  "blacklist_regex": [
+    "^show\\s+(configure|set|commit|debug|request|clear|delete|edit|rename|move|run|scp|export|import)(\\s.*)?$",
+    "^(.*[\\s=/])?\\.\\.([\\s/].*)?$",
+    "^.*;.*$",
+    "^.*&&.*$",
+    "^.*\\|\\|.*$",
+    "^.*>.*$",
+    "^.*`.*$",
+    "^.*\\$\\(.*$"
+  ]
+}

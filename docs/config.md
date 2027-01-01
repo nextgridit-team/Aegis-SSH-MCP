@@ -17,6 +17,8 @@ Each host config tells Aegis:
 - which machine to connect to, or whether the tool call must provide the host
 - which SSH credential method to use
 - which rule profile to enforce
+- whether every tool call must explain why a command is sent
+- whether the full command text is recorded in the audit log
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
 - whether returned output should be redacted
@@ -37,17 +39,21 @@ Aegis watches the `configs/` directory and hot-reloads changes.
 
 That means:
 
-- creating a new config file creates a new host surface
-- updating a config file updates that host without restarting Aegis
-- deleting a config file removes that host from the live registry
+- creating a new config file creates a new host surface and MCP tool
+- updating a config file updates that host and its MCP tool description and arguments without restarting Aegis
+- deleting a config file removes that host from the live registry and the MCP tool list
+- connected sessions receive a `tools/list_changed` notification after a host is added, changed or removed
 
 Important behavior:
 
 - one bad config file is skipped with a warning if it fails normal field validation
+- a config file with an unknown or misspelled field, invalid JSON, or an invalid regex in `redaction_patterns` fails the whole config sync; fix or remove the file
+- a config file that names the same field more than once, in any letter case, fails the whole config sync; keep one entry per field
+- a failed config sync keeps the previously loaded host configuration active
 - a config whose managed-host identity is missing or malformed fails the whole config sync, because an unverified host must never be served even silently; fix or remove the file
 - duplicate host aliases fail the config sync
 - duplicate endpoint aliases after sanitizing also fail the config sync
-- duplicate bearer tokens across different hosts also fail the config sync
+- duplicate bearer tokens across different hosts also fail the config sync; the error names both host aliases and the token's `key:<12 hex>` label, never the token value
 
 ## Minimal Example
 
@@ -92,7 +98,7 @@ Dynamic SSH profile example:
 }
 ```
 
-This creates a tool named `aegis_ssh_linux-dynamic` that accepts both `host` and `command`. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
+This creates a tool named `aegis_ssh_linux-dynamic` that accepts `host`, `command` and, by default, a `reason` argument. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
 
 Password-based SSH example:
 
@@ -114,6 +120,8 @@ Password-based SSH example:
 ```
 
 ## Supported Fields
+
+Only the fields listed below are accepted. A field name that is not listed is an error when the file is loaded.
 
 ### `config_type`
 
@@ -190,6 +198,8 @@ Required.
 This is the SSH target hostname or IP address.
 
 Required for `host` configs. Omit it for `dynamic` configs.
+
+An IPv6 address may be written with or without brackets in any valid spelling; the loader stores and dials its canonical compressed form.
 
 Example:
 
@@ -303,6 +313,70 @@ See also:
 
 - [docs/rules.md](rules.md)
 
+### `require_reason`
+
+Optional.
+
+Default:
+
+```json
+true
+```
+
+When true, every `aegis_ssh_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks, control characters and other characters that render no visible glyph (including Unicode format characters, variation selectors, fillers and combining marks that do not follow a base character) flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true, both to the reason as received and to its complete one-line form before it is shortened. A reason that contains no visible character counts as empty and is refused when a reason is required. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
+
+Example:
+
+```json
+"require_reason": false
+```
+
+Set this for existing installations whose clients send fixed calls that cannot add the `reason` argument. The argument becomes optional in the tool schema and calls without it proceed. A changed value takes effect after the config reload and updates the tool schema.
+
+### `log_commands`
+
+Optional.
+
+Default:
+
+```json
+false
+```
+
+When true, each audit record for this host adds a `command` field. The setting is off by default, and the audit log stays exactly as it is without it: command arguments and command output are not stored.
+
+Behavior:
+
+- for an allowed command, `command` holds the normalized text that was sent to the host
+- for a refused command that could be parsed, `command` holds the normalized text that was checked
+- for a command that could not be parsed, and for a request refused before parsing (for example an unauthorized token or a missing required reason), `command` holds the received text after the cleaning described below
+- the field is recorded for allowed, refused, failed and cancelled commands alike; command output is still never logged
+- a dynamic profile also adds `target_host` with the requested target host while the setting is on; a fixed host config never adds `target_host` because `configured_host` already names it
+- when `redaction_enabled` is true and `redaction_patterns` is non-empty, those patterns run over the complete command text both as received and in its cleaned one-line form before it is shortened, so a cut cannot leave part of a secret behind; a redaction failure omits the field instead of recording the text unredacted
+- with `log_commands` on and redaction off or without patterns, the gateway prints a warning at start and after each config reload that secrets in command arguments will be logged
+- the value is written as a JSON string value, has line breaks, control characters and other non-printable characters (including Unicode format characters) collapsed to spaces so it stays on one line, and is capped at 2,000 characters including a ` ...[truncated]` marker when shortened
+- refusal messages and all other audit fields still never repeat command arguments
+
+Risk: with `log_commands` on, anything the agent puts in a command argument can be copied into the audit log, including passwords, tokens or other secrets. Enable redaction with patterns that cover the secrets your commands can carry. A recommended starting set is:
+
+```json
+"log_commands": true,
+"redaction_enabled": true,
+"redaction_patterns": [
+  "(?i)(password|passwd|passphrase|secret|token|api[_-]?key)[=:][[:space:]]*[^[:space:]]+",
+  "(?i)bearer[[:space:]]+[^[:space:]]+",
+  "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+]
+```
+
+Review the patterns against the commands your hosts allow; redaction is a safety net, not a guarantee that every secret is masked. A changed `log_commands` value takes effect after the config reload without a restart.
+
+Example:
+
+```json
+"log_commands": true
+```
+
 ### `timeout_seconds`
 
 Optional.
@@ -313,7 +387,9 @@ Default:
 30
 ```
 
-This controls the SSH network timeout used when connecting to the host.
+This bounds connection setup to the host: the TCP dial, the SSH handshake and
+session setup. It does not limit how long the command itself may run; see
+`command_timeout_seconds`.
 
 Example:
 
@@ -322,6 +398,28 @@ Example:
 ```
 
 Use a larger value if the host is slow to accept SSH connections.
+
+### `command_timeout_seconds`
+
+Optional.
+
+Default:
+
+```json
+30
+```
+
+This bounds how long a single remote command may run after it has started.
+When the limit is reached, the gateway closes the session and returns an error.
+The caller's request cancellation is honoured as well.
+
+Example:
+
+```json
+"command_timeout_seconds": 60
+```
+
+Use a larger value for commands that legitimately take longer to finish.
 
 ### `max_output_bytes`
 
@@ -411,6 +509,7 @@ Important behavior:
 
 - redaction happens after the command runs
 - redaction protects returned output, not the remote machine itself
+- enabling redaction requires at least one pattern in `redaction_patterns`; a config that enables redaction with a missing or empty pattern list fails validation and the whole config sync is refused. To turn redaction off, set `redaction_enabled` to `false`
 
 ### `redaction_patterns`
 
@@ -430,7 +529,9 @@ Example:
 Important behavior:
 
 - patterns only apply when `redaction_enabled` is `true`
-- invalid regex patterns are skipped
+- the same patterns apply to the logged `agent_reason`, and to the optional `command` and `target_host` fields when `log_commands` is on, both as received and in their cleaned one-line form before they are shortened
+- at least one pattern is required when `redaction_enabled` is `true`; a missing or empty list is refused at load and fails the whole config sync
+- every pattern is compiled when the config loads; an invalid regex pattern rejects the config instead of being skipped
 - broad patterns can hide more output than you expect
 
 ### `host_key_fingerprint`
@@ -484,7 +585,7 @@ Example:
 }
 ```
 
-Maps each authorized hostname or IP to its pinned SHA256 fingerprint. Hostnames are compared case-insensitively and exactly, so a lookalike suffix does not match.
+Maps each authorized hostname or IP to its pinned SHA256 fingerprint. Hostnames are compared case-insensitively and exactly, so a lookalike suffix does not match. IPv6 keys, configured `host_ip` values and tool-call host arguments are canonicalized, so bracketed, expanded and compressed spellings of one address find the same pinned key. Two spellings of the same address with different fingerprints are rejected at validation.
 
 Important behavior:
 
@@ -516,7 +617,7 @@ Important behavior:
 - SSE startup requires at least one configured token somewhere in the config set
 - if a host has no `api_keys`, nothing can authenticate to that host's SSE endpoint
 - every SSE request re-validates the token against the live config, so removing a token and letting the watcher reload the config revokes it immediately, including sessions that were already open
-- audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged
+- audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged, and config errors identify a token only by that label
 
 Clients must send these values as:
 
@@ -551,6 +652,8 @@ Produces:
 ```text
 http://localhost:8443/mcp/prod_box/sse
 ```
+
+Requests to `/mcp/<alias>/sse` or `/mcp/<alias>/message` for an alias that is not configured receive the same authentication response as a configured alias until a valid bearer token for that endpoint is presented.
 
 ## Client Connection Examples
 
@@ -610,12 +713,13 @@ For a dynamic config, the endpoint still follows the config alias:
 http://localhost:8443/mcp/linux-dynamic/sse
 ```
 
-The dynamic tool call includes the target host:
+The dynamic tool call includes the target host and a reason:
 
 ```json
 {
   "host": "192.168.1.42",
-  "command": "uptime"
+  "command": "uptime",
+  "reason": "Check whether the host is up, because the service alert fired"
 }
 ```
 

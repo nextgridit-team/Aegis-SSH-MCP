@@ -17,7 +17,137 @@ Aegis itself.
 Building from source additionally needs Go 1.27.x, because `go.mod` pins that
 toolchain.
 
-## Install
+## Renewing pinned base images
+
+Both `Dockerfile` base images are pinned by tag and digest: the Go builder
+image (`golang:<major>.<minor>-alpine`) and the distroless runtime image
+(`gcr.io/distroless/static-debian12:nonroot`). A tag alone can move, so renew
+each digest deliberately.
+
+1. Read the current multi-architecture digest for both images:
+
+   ```bash
+   docker buildx imagetools inspect golang:1.27-alpine | sed -n '/^Digest:/p'
+   docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot | sed -n '/^Digest:/p'
+   ```
+
+2. Copy each top-level `Digest:` value into the matching `FROM` line in the
+   `Dockerfile`, replacing the existing `@sha256:...` suffix. If the Go minor
+   version changes, update the `go.mod` Go directive, the `Dockerfile` tag and
+   the README Go badge together; the repository tests check that they agree.
+
+3. Run the checks and rebuild the image:
+
+   ```bash
+   go test ./...
+   docker build --tag aegis-ssh-mcp:local .
+   ```
+
+After a release, verify the published digest with
+`scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>`.
+
+## One-line install
+
+On Linux or macOS with Docker and Docker Compose v2:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/install.sh | sh
+```
+
+The installer checks Docker, Compose, the port and the folder before changing
+anything, and says in one sentence what is missing. It creates
+`~/aegis-ssh-mcp` with `docker-compose.yml`, `compose.local.yaml`, the bundled
+rule profiles, `configs/`, `keys/` and `.env`. For the first host it asks for
+the name, address, SSH port (default 22), SSH user and rule profile (default
+`readonly-safe`). Because the script itself arrives on standard input, the
+questions are read from the terminal.
+
+It creates a dedicated Ed25519 key for this gateway and a random 64-character
+hex bearer token. It never uses or copies a key from `~/.ssh`. The private key
+is mode `0600`, `keys/` and `configs/` are mode `0700`, configs are mode `0600`
+and `.env` is mode `0600`. The generated `compose.local.yaml` runs the
+container as your numeric user and group, so the container can read the `0600`
+config and key through the read-only bind mounts and no permission is widened.
+The image itself still uses its nonroot user `65532` in `Dockerfile`.
+
+The script reads the host's key with `ssh-keyscan`, shows its SHA256
+fingerprint and the command that prints the same value on the host console
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), and continues only after
+you confirm that they match. With `--fingerprint`, the supplied value is used
+without a scan; without a terminal, `--fingerprint` is required because a
+scanned key is never trusted on its own.
+
+The gateway is published on `127.0.0.1:<port>` only. The installer starts it,
+checks that the endpoint returns `401` without the bearer token and `200` with
+it, and ends with the public key line to add on the host, the MCP client entry
+with the URL and token, and one command that tests the first host. The token is
+passed to `curl` through a temporary mode-`0600` configuration file, never in a
+process argument list or a log.
+
+### Installer options
+
+| Option | Meaning |
+| :--- | :--- |
+| `--dir <folder>` | Install folder (default `~/aegis-ssh-mcp`). |
+| `--version <tag>` | Image tag to install: `latest` (default) or a published tag such as `v1.2.3` or `sha-<commit>`. |
+| `--file-ref <ref>` | Download `docker-compose.yml` and the bundled rule profiles from this branch, tag or commit instead of the ref that matches the image tag. The image still comes from `--version`. |
+| `--port <port>` | Host port for MCP over SSE, published on `127.0.0.1` only (default `8443`). |
+| `--host-name <name>` | Short host alias: 1 to 32 lowercase letters, digits or hyphens. |
+| `--host <address>` | Hostname or IP address of the host. |
+| `--ssh-port <port>` | SSH port on the host (default `22`). |
+| `--ssh-user <user>` | SSH user on the host. |
+| `--profile <name>` | Rule profile for the host (default `readonly-safe`). |
+| `--fingerprint <SHA256:...>` | Pinned SHA256 host key fingerprint. Required without a terminal. |
+| `--add-host` | Add another host to an existing installation, with its own key, token and config. |
+| `--dry-run` | Show what would happen and change nothing. |
+| `-h`, `--help` | Show all options. |
+
+Answers and options are validated before they are written: aliases,
+addresses, user names, ports and fingerprints must match their allowed forms,
+rule profiles must exist in the release, and the JSON config is written from
+those checked values. An answer is never passed to a shell command.
+
+Non-interactive example:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/install.sh | sh -s -- \
+  --host-name web-01 --host 192.0.2.10 --ssh-port 22 --ssh-user ops \
+  --profile readonly-safe --fingerprint SHA256:<fingerprint>
+```
+
+Without a terminal and without host options, the script prepares the folder
+(Compose file, rule profiles, empty `configs/` and `keys/`, `.env`), starts
+nothing and prints the next command to run with host details.
+
+The installer downloads `docker-compose.yml` and every bundled rule profile
+from the release matching the image tag, with retries for temporary server
+errors and connection failures. Files are downloaded into a staging folder and
+moved into place only after every download is complete and validated, so a
+download that stops halfway runs nothing. A failed installation says how to
+continue, and cleanup removes only temporary files and a folder this run
+created.
+
+`--file-ref <ref>` downloads those files from one branch, tag or commit
+instead of the release matching the image tag, while the image still comes
+from `--version`. It exists for installing a pre-release branch before its
+files are on `main`. A run that downloads nothing refuses it: `--add-host`
+uses the rule profiles already installed, and an installation pinned to an
+image digest keeps its Compose file and rule profiles until `--version <tag>`
+moves it to a published tag.
+
+### Adding another host
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/install.sh | sh -s -- \
+  --add-host --host-name db-01 --host 192.0.2.20 --ssh-user ops \
+  --profile docker-readonly --fingerprint SHA256:<fingerprint>
+```
+
+Each host gets its own key, bearer token, config file and endpoint
+`http://localhost:<port>/mcp/<alias>/sse`. Existing hosts, configs, keys and
+tokens are kept.
+
+## Manual install
 
 1. Create the working tree and tighten permissions:
 
@@ -72,6 +202,38 @@ toolchain.
    ```
 
 ## Upgrade
+
+### With the installer
+
+Run the one-line installer again, or with `--dir <folder>` if you used another
+folder. It downloads the Compose file and rule profiles for the selected image
+tag, replaces unmodified rule profiles and keeps configs, keys, tokens and rule
+profiles you changed (it says which changed profiles it kept). It then pulls
+the image and restarts the gateway. Use `--version <tag>` to move to a specific
+published tag; without `--version` the existing tag in `.env` is pulled again.
+
+An `AEGIS_IMAGE` pinned to a digest (`ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:...`)
+freezes the installation. A rerun keeps the pinned image, `rules/`,
+`.rules.sha256` and `docker-compose.yml` unchanged, downloads nothing from
+`main`, and only pulls the pinned image and restarts the gateway; the script
+says when it keeps the pin. Pass `--version <tag>` to move to a published tag:
+that run downloads the Compose file and rule profiles for the tag again.
+
+If the `AEGIS_IMAGE` value in `.env` is not a tag or a valid digest for this
+image (a mistyped digest, another image name or a missing value), the script
+prints a warning naming the value and continues with `latest`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/install.sh | sh
+```
+
+If the download of an image fails, nothing is lost: the message prints the
+`docker compose pull && docker compose up -d` command to continue. If you want
+to pin a digest, edit `AEGIS_IMAGE` in `.env` as described below and run the
+manual upgrade steps; a later installer run keeps that digest, the installed
+rule profiles and the Compose file.
+
+### Manual upgrade
 
 1. Record the running digest: `docker image inspect "$AEGIS_IMAGE" --format '{{index .RepoDigests 0}}'`.
 2. Read the release notes for config or audit-schema changes. New optional
@@ -160,6 +322,33 @@ the config, then remove the old one after verification.
 Host key pinning rotation is separate; see
 [config.md#rotating-a-pinned-host-key](config.md#rotating-a-pinned-host-key).
 
+## Removing
+
+The installer creates only the folder you chose (default `~/aegis-ssh-mcp`) and
+one Docker container. It does not add system services or files outside that
+folder.
+
+1. Stop and remove the container and its network:
+
+   ```bash
+   cd ~/aegis-ssh-mcp
+   docker compose down
+   ```
+
+2. Back up anything you want to keep. `configs/` holds bearer tokens and
+   `keys/` holds SSH private keys; if you do not need them, remove the folder:
+
+   ```bash
+   rm -rf ~/aegis-ssh-mcp
+   ```
+
+3. On each managed host, remove the gateway's public key from the SSH user's
+   `~/.ssh/authorized_keys`. Optionally remove the pulled image with
+   `docker image rm ghcr.io/nextgridit-team/aegis-ssh-mcp:<tag>`.
+
+`docker compose down` removes the container named `aegis-ssh-mcp`; it does not
+remove bind-mounted configs, keys or rules.
+
 ## Compatibility notes
 
 - **MCP protocol**: `2024-11-05`, tools capability. stdio is the default
@@ -177,6 +366,32 @@ Host key pinning rotation is separate; see
 - **Architecture**: multi-arch images for `linux/amd64` and `linux/arm64`.
 - **Rollback**: digest-pinned rollback is supported for the image. Config
   rollback is a separate operation; see backup/restore above.
+
+## Version of a running gateway
+
+The gateway reports one build version in three places, and they always agree:
+
+- the start banner on stderr,
+- the `serverInfo.version` field of the MCP `initialize` reply,
+- the first line of the `aegis_status` tool answer.
+
+Published images carry the version of the commit or tag they were built from:
+`sha-<full-commit>` for `main` images and the tag name (for example `v1.1.0`)
+for release images. A binary built from source with a plain `go build` reports
+`dev`.
+
+To read the version of a running container, send one `initialize` request over
+stdio; the reply carries the version:
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"version-check","version":"1"}}}' \
+  | docker run --rm -i --network none "$AEGIS_IMAGE" \
+  | grep -o '"serverInfo":{"name":"[^"]*","version":"[^"]*"'
+```
+
+The start banner prints the same value on stderr when the container starts.
+`scripts/verify-image.sh` also performs this check for a digest-pinned
+reference.
 
 ## Published tags and recorded digests
 
