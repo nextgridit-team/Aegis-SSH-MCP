@@ -17,6 +17,20 @@ const MaxTargetHostLength = 300
 // truncationSuffix marks text that was cut to fit its audit field.
 const truncationSuffix = " ...[truncated]"
 
+// NormalizeCommand returns command text as one line without the length
+// limit: every rune that is not printable (control characters, line breaks,
+// Unicode format characters and other separators) collapses to a single
+// space and white space runs are normalized.
+func NormalizeCommand(text string) string {
+	return normalizeRunes(text)
+}
+
+// NormalizeTargetHost returns a caller-requested target host as one line
+// without the length limit, using the same normalization as NormalizeCommand.
+func NormalizeTargetHost(host string) string {
+	return normalizeRunes(host)
+}
+
 // Command normalizes untrusted command text for the optional audit "command"
 // field.  Callers apply the host's redaction patterns to the complete text
 // first.  Every rune that is not printable (control characters, line breaks,
@@ -38,37 +52,31 @@ func TargetHost(host string) string {
 // singleLine cleans text to one line and caps it at limit characters including
 // the truncation marker.
 func singleLine(text string, limit int) string {
-	cleaned, shortened := cleanRunes(text, limit)
-	if !shortened {
+	cleaned := normalizeRunes(text)
+	if utf8.RuneCountInString(cleaned) <= limit {
 		return cleaned
 	}
 	return shorten(cleaned, limit)
 }
 
-// cleanRunes collapses every non-printable or whitespace rune to one space and
-// fills up to limit runes.  shortened reports that printable text was dropped.
-func cleanRunes(text string, limit int) (string, bool) {
+// normalizeRunes collapses every non-printable or whitespace rune to one
+// space and trims any trailing separator.
+func normalizeRunes(text string) string {
 	var b strings.Builder
-	count := 0
 	pendingSpace := false
 
 	for _, r := range text {
 		if isSeparator(r) {
-			pendingSpace = count > 0
+			pendingSpace = b.Len() > 0
 			continue
 		}
-		if pendingSpace && count < limit {
+		if pendingSpace {
 			b.WriteByte(' ')
-			count++
 			pendingSpace = false
 		}
-		if count >= limit {
-			return b.String(), true
-		}
 		b.WriteRune(r)
-		count++
 	}
-	return b.String(), false
+	return b.String()
 }
 
 func isSeparator(r rune) bool {

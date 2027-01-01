@@ -435,3 +435,39 @@ func TestSanitizedAgentReasonOmitsReasonWhenRedactionFails(t *testing.T) {
 		t.Fatalf("expected the reason to be omitted when redaction fails, got %q", got)
 	}
 }
+
+func TestAgentReasonRedactsCompleteNormalizedText(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-BEARER-REASON-SECRET-4h7c"
+	cfg := &config.HostConfig{
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`(?i)bearer[[:space:]]+[^[:space:]]+`},
+	}
+	raw := "auth bearer\u200b" + secret + " now"
+	got := sanitizedAgentReason(raw, cfg)
+	if strings.Contains(got, secret) {
+		t.Fatalf("redaction missed the synthetic secret: %q", got)
+	}
+	if got != "auth [REDACTED] now" {
+		t.Fatalf("unexpected redacted reason: %q", got)
+	}
+}
+
+func TestAgentReasonRedactsSpellingAcrossLineBreak(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-LINE-REASON-SECRET-6p2x"
+	cfg := &config.HostConfig{
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`token=\n\S+`},
+	}
+	raw := "check token=\n" + secret + " now"
+	got := sanitizedAgentReason(raw, cfg)
+	if strings.Contains(got, secret) {
+		t.Fatalf("redaction missed the synthetic secret: %q", got)
+	}
+	if got != "check [REDACTED] now" {
+		t.Fatalf("unexpected redacted reason: %q", got)
+	}
+}

@@ -35,7 +35,7 @@ func loggedCommand(text string, cfg *config.HostConfig) string {
 	if cfg == nil || !cfg.LogCommands || text == "" {
 		return ""
 	}
-	return prepareLoggedText(text, cfg, audit.Command)
+	return prepareLoggedText(text, cfg, audit.NormalizeCommand, audit.Command)
 }
 
 // loggedTargetHost prepares the requested target host of a dynamic profile
@@ -44,18 +44,38 @@ func loggedTargetHost(host string, cfg *config.HostConfig) string {
 	if cfg == nil || !cfg.LogCommands || cfg.ConfigType != config.ConfigTypeDynamic || host == "" {
 		return ""
 	}
-	return prepareLoggedText(host, cfg, audit.TargetHost)
+	return prepareLoggedText(host, cfg, audit.NormalizeTargetHost, audit.TargetHost)
 }
 
-func prepareLoggedText(text string, cfg *config.HostConfig, sanitize func(string) string) string {
-	if cfg.RedactionEnabled && len(cfg.RedactionPatterns) > 0 {
+// prepareLoggedText prepares untrusted text for an audit field.  When the host
+// enables redaction, the patterns run over the complete received text and over
+// its complete one-line form, so a secret is redacted whether its spelling is
+// written against the received text or against the cleaned text that is
+// logged; finalize then caps the result, so shortening cannot leave part of a
+// secret behind.  A redaction failure omits the field instead of recording it
+// unredacted.
+func prepareLoggedText(raw string, cfg *config.HostConfig, normalize, finalize func(string) string) string {
+	text := raw
+	redacting := cfg != nil && cfg.RedactionEnabled && len(cfg.RedactionPatterns) > 0
+	if redacting {
+		redacted, err := redact.Apply(raw, cfg.RedactionPatterns)
+		if err != nil {
+			return ""
+		}
+		text = redacted
+	}
+	text = normalize(text)
+	if text == "" {
+		return ""
+	}
+	if redacting {
 		redacted, err := redact.Apply(text, cfg.RedactionPatterns)
 		if err != nil {
 			return ""
 		}
 		text = redacted
 	}
-	return sanitize(text)
+	return finalize(text)
 }
 
 // logCommandWarnings returns one warning for every loaded host that logs full

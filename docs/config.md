@@ -323,7 +323,7 @@ Default:
 true
 ```
 
-When true, every `aegis_ssh_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks, control characters and other non-printable characters (including Unicode format characters such as zero-width space and bidi overrides) flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true. A reason that contains no printable character counts as empty and is refused when a reason is required. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
+When true, every `aegis_ssh_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks, control characters and other non-printable characters (including Unicode format characters such as zero-width space and bidi overrides) flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true, both to the reason as received and to its complete one-line form before it is shortened. A reason that contains no printable character counts as empty and is refused when a reason is required. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
 
 Example:
 
@@ -352,7 +352,7 @@ Behavior:
 - for a command that could not be parsed, and for a request refused before parsing (for example an unauthorized token or a missing required reason), `command` holds the received text after the cleaning described below
 - the field is recorded for allowed, refused, failed and cancelled commands alike; command output is still never logged
 - a dynamic profile also adds `target_host` with the requested target host while the setting is on; a fixed host config never adds `target_host` because `configured_host` already names it
-- when `redaction_enabled` is true and `redaction_patterns` is non-empty, those patterns run over the complete command text before it is cleaned or shortened, so a cut cannot leave part of a secret behind; a redaction failure omits the field instead of recording the text unredacted
+- when `redaction_enabled` is true and `redaction_patterns` is non-empty, those patterns run over the complete command text both as received and in its cleaned one-line form before it is shortened, so a cut cannot leave part of a secret behind; a redaction failure omits the field instead of recording the text unredacted
 - with `log_commands` on and redaction off or without patterns, the gateway prints a warning at start and after each config reload that secrets in command arguments will be logged
 - the value is written as a JSON string value, has line breaks, control characters and other non-printable characters (including Unicode format characters) collapsed to spaces so it stays on one line, and is capped at 2,000 characters including a ` ...[truncated]` marker when shortened
 - refusal messages and all other audit fields still never repeat command arguments

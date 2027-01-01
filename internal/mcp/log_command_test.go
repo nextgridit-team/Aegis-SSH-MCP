@@ -615,3 +615,56 @@ func TestLoggedTextIsOmittedWhenRedactionFails(t *testing.T) {
 		t.Fatalf("target host returned when redaction failed: %q", got)
 	}
 }
+
+func TestLoggedTextRedactsCompleteNormalizedText(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-BEARER-ARG-SECRET-5k9d"
+	cfg := &config.HostConfig{
+		ConfigType:        config.ConfigTypeDynamic,
+		LogCommands:       true,
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`(?i)bearer[[:space:]]+[^[:space:]]+`},
+	}
+
+	t.Run("command", func(t *testing.T) {
+		got := loggedCommand("echo bearer\u200b"+secret, cfg)
+		if strings.Contains(got, secret) || got != "echo [REDACTED]" {
+			t.Fatalf("unexpected redacted command: %q", got)
+		}
+	})
+	t.Run("target_host", func(t *testing.T) {
+		got := loggedTargetHost("bearer\u200b"+secret, cfg)
+		if strings.Contains(got, secret) || got != "[REDACTED]" {
+			t.Fatalf("unexpected redacted target host: %q", got)
+		}
+	})
+}
+
+func TestLoggedTextRedactsSpellingAcrossLineBreak(t *testing.T) {
+	t.Parallel()
+
+	const secret = "SYNTHETIC-LINE-ARG-SECRET-7m3v"
+	cfg := &config.HostConfig{
+		ConfigType:        config.ConfigTypeDynamic,
+		LogCommands:       true,
+		RedactionEnabled:  true,
+		RedactionPatterns: []string{`token=\n\S+`},
+	}
+
+	gotCommand := loggedCommand("echo token=\n"+secret, cfg)
+	if strings.Contains(gotCommand, secret) {
+		t.Fatalf("redaction missed the synthetic secret in command: %q", gotCommand)
+	}
+	if gotCommand != "echo [REDACTED]" {
+		t.Fatalf("unexpected redacted command: %q", gotCommand)
+	}
+
+	gotHost := loggedTargetHost("token=\n"+secret, cfg)
+	if strings.Contains(gotHost, secret) {
+		t.Fatalf("redaction missed the synthetic secret in target host: %q", gotHost)
+	}
+	if gotHost != "[REDACTED]" {
+		t.Fatalf("unexpected redacted target host: %q", gotHost)
+	}
+}

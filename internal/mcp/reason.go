@@ -5,7 +5,6 @@ import (
 
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
-	"aegis-ssh-mcp/internal/redact"
 )
 
 // reasonArgumentDescription is the schema description shown to MCP clients.
@@ -35,25 +34,17 @@ func rawAgentReason(req mcpsdk.CallToolRequest) string {
 	return raw
 }
 
-// sanitizedAgentReason applies the host's output redaction patterns to the
-// complete untrusted reason when redaction is enabled, then normalizes it for
-// logging, so shortening cannot leave part of a secret behind.  A reason with
-// no printable character counts as empty before redaction, so redaction can
-// never turn an invisible-only reason into a recorded value.  If a pattern
-// cannot be applied, the reason is left out of the audit record rather than
-// recorded unredacted; a host that requires a reason then refuses the call
-// before any connection.
+// sanitizedAgentReason applies the host's redaction patterns to the complete
+// untrusted reason when redaction is enabled, both as received and as the
+// one-line text that is logged, and caps it for logging, so shortening cannot
+// leave part of a secret behind.  A reason with no printable character counts
+// as empty before redaction, so redaction can never turn an invisible-only
+// reason into a recorded value.  If a pattern cannot be applied, the reason is
+// left out of the audit record rather than recorded unredacted; a host that
+// requires a reason then refuses the call before any connection.
 func sanitizedAgentReason(raw string, cfg *config.HostConfig) string {
-	reason := audit.AgentReason(raw)
-	if reason == "" {
+	if audit.NormalizeAgentReason(raw) == "" {
 		return ""
 	}
-	if cfg == nil || !cfg.RedactionEnabled || len(cfg.RedactionPatterns) == 0 {
-		return reason
-	}
-	redacted, err := redact.Apply(raw, cfg.RedactionPatterns)
-	if err != nil {
-		return ""
-	}
-	return audit.AgentReason(redacted)
+	return prepareLoggedText(raw, cfg, audit.NormalizeAgentReason, audit.AgentReason)
 }
