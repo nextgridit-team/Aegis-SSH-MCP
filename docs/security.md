@@ -160,6 +160,29 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `duration_ms`, and `exit_code` when a command exited non-zero
 
+### Finding the record for an answer
+
+Every host tool answer carries the call's `correlation_id` in the MCP
+`structuredContent` object, for successful, refused and failed calls alike:
+
+```json
+"structuredContent": { "correlation_id": "9f2c..." }
+```
+
+A client on a protocol version before `2025-06-18` does not read
+`structuredContent`, so its answer text also ends with one short line,
+`[request id: <id>]`. The value is the same one written to the audit record,
+so to find the record for an answer, search the audit stream for it:
+
+```bash
+docker compose logs aegis-ssh-mcp | grep -F '"correlation_id":"<id>"'
+```
+
+The ID is a random 128-bit hex value for each tool call and does not encode
+the host, the caller or the command. A disguised refusal (`stealth_mode`)
+carries it exactly as a successful answer does. `aegis_status` writes no audit
+record and carries no request ID.
+
 By default the record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
 
 Gateway lifecycle events such as configuration and rule reloads are recorded separately under the `aegis-system` actor.
@@ -244,3 +267,13 @@ ls -l configs keys certs
 ```
 
 The runtime image is distroless and carries no shell or `ls`, so there is nothing to exec inside the container. A read-only bind mount preserves the host's file modes, so the host listing is exactly what the container sees. Read-only mounts do not change file modes; they only stop writes from inside the container. Fix modes on the host, then reload.
+
+### Published image signature
+
+Every published image is signed keylessly with Sigstore by the `Container images` workflow (identity `https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/heads/main` for `latest`, commit and digest images, or `@refs/tags/<tag>` for a release tag), by digest, for both `linux/amd64` and `linux/arm64`, with no stored signing key. An SPDX JSON SBOM and a SLSA provenance attestation are attached to the same digest. With `cosign` v3.1.3 or newer installed, verify an image with:
+
+```bash
+scripts/verify-image.sh ghcr.io/nextgridit-team/aegis-ssh-mcp@sha256:<digest>
+```
+
+The installer runs the signature check after pulling when `cosign` is installed and stops if it fails; when `cosign` is missing it states plainly that the signature was not checked. Pull requests sign and publish nothing. See [operations.md](operations.md#verifying-a-published-image) for the workflow identity and the tag ref option.

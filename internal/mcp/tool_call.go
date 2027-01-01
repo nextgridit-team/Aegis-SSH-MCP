@@ -49,6 +49,7 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 		call := a.newToolCall(ctx, req, alias)
 		outcome := call.run()
 		call.record(outcome.entry)
+		attachRequestID(ctx, outcome.result, call.correlationID)
 		return outcome.result, nil
 	}
 }
