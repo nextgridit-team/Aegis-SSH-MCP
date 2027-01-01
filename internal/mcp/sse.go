@@ -13,7 +13,8 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
-// SSEConfig defines the HTTPS SSE listener settings.
+// SSEConfig defines the HTTPS listener settings shared by the SSE and
+// Streamable HTTP transports.
 type SSEConfig struct {
 	Addr        string
 	BaseURL     string
@@ -21,6 +22,16 @@ type SSEConfig struct {
 	TLSCertFile string
 	TLSKeyFile  string
 	DisableTLS  bool
+	// AllowedOrigins lists browser origins allowed to call the listener in
+	// addition to the origin of BaseURL. Requests without an Origin header
+	// (non-browser clients) are not subject to the check.
+	AllowedOrigins []string
+	// MaxStreamableSessions bounds concurrent Streamable HTTP sessions per
+	// host endpoint. Zero selects the default.
+	MaxStreamableSessions int
+	// StreamableSessionIdleTTL ends a Streamable HTTP session after this much
+	// inactivity. Zero selects the default.
+	StreamableSessionIdleTTL time.Duration
 }
 
 func (c SSEConfig) normalized() SSEConfig {
@@ -30,6 +41,12 @@ func (c SSEConfig) normalized() SSEConfig {
 	}
 	if strings.TrimSpace(cfg.BasePath) == "" {
 		cfg.BasePath = "/mcp"
+	}
+	if cfg.MaxStreamableSessions <= 0 {
+		cfg.MaxStreamableSessions = streamableDefaultMaxSessions
+	}
+	if cfg.StreamableSessionIdleTTL <= 0 {
+		cfg.StreamableSessionIdleTTL = streamableDefaultSessionIdleTTL
 	}
 	return cfg
 }
@@ -46,7 +63,7 @@ func (c SSEConfig) validate() error {
 		if parsedBaseURL.Scheme != "http" {
 			return fmt.Errorf("AEGIS_SSE_BASE_URL must use http:// when AEGIS_SSE_DISABLE_TLS=true")
 		}
-		return nil
+		return c.validateOriginPolicy()
 	}
 	if parsedBaseURL.Scheme != "https" {
 		return fmt.Errorf("AEGIS_SSE_BASE_URL must use https:// when TLS is enabled")
@@ -57,7 +74,12 @@ func (c SSEConfig) validate() error {
 	if strings.TrimSpace(c.TLSKeyFile) == "" {
 		return fmt.Errorf("AEGIS_SSE_TLS_KEY_FILE is required for SSE transport unless AEGIS_SSE_DISABLE_TLS=true")
 	}
-	return nil
+	return c.validateOriginPolicy()
+}
+
+func (c SSEConfig) validateOriginPolicy() error {
+	_, err := newOriginPolicy(c.BaseURL, c.AllowedOrigins)
+	return err
 }
 
 // Start keeps the stdio transport as the backward-compatible default.
@@ -85,15 +107,22 @@ func (a *AegisServer) StartSSE(cfg SSEConfig) error {
 		return fmt.Errorf("SSE transport requires at least one api_keys entry in the host configs")
 	}
 
+	policy, err := newOriginPolicy(cfg.BaseURL, cfg.AllowedOrigins)
+	if err != nil {
+		return err
+	}
+
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           a.wrapSSEAuth(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	a.mu.Lock()
 	a.httpSrv = httpSrv
 	a.sseCfg = &cfg
+	a.originPolicy = policy
 	a.mu.Unlock()
 
 	schemeLabel := "HTTPS"
@@ -106,22 +135,27 @@ func (a *AegisServer) StartSSE(cfg SSEConfig) error {
 		fmt.Fprintln(os.Stderr, "[AEGIS] WARNING: TLS is disabled for SSE transport. Use only in trusted local or lab environments.")
 	}
 
-	fmt.Fprintf(os.Stderr, "[AEGIS] %s SSE listening at %s%s/<host-alias>/sse\n", schemeLabel, strings.TrimRight(cfg.BaseURL, "/"), cfg.BasePath)
+	baseURL := strings.TrimRight(cfg.BaseURL, "/")
+	if _, err := fmt.Fprintf(os.Stderr, "[AEGIS] %s listening at %s%s/<host-alias>/http and %s%s/<host-alias>/sse\n", schemeLabel, baseURL, cfg.BasePath, baseURL, cfg.BasePath); err != nil {
+		return fmt.Errorf("write startup banner: %w", err)
+	}
 	go a.runWatcher()
 
-	err := listen()
+	err = listen()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
 }
 
+// wrapSSEAuth guards every endpoint on the listener: it validates the Origin
+// header against the configured policy, answers CORS preflight requests and
+// dispatches SSE and Streamable HTTP paths to their host handlers.
 func (a *AegisServer) wrapSSEAuth() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Vary", "Authorization")
+		if !a.handleRequestOrigin(w, r) {
+			return
+		}
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -133,25 +167,50 @@ func (a *AegisServer) wrapSSEAuth() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-
-		requestedAlias := target.endpointAlias
-		if target.found {
-			requestedAlias = target.alias
-		}
-
-		access, err := a.authenticateSSERequest(r, requestedAlias)
-		if err == nil && !target.found {
-			err = fmt.Errorf("bearer token is not authorized for this endpoint")
-		}
-		if err != nil {
-			setBearerChallenge(w, err)
-			http.Error(w, err.Error(), http.StatusUnauthorized)
+		if target.streamable {
+			a.serveStreamableRequest(w, r, target)
 			return
 		}
-
-		ctx := context.WithValue(r.Context(), accessContextKey{}, access)
-		a.sseHandlerForAlias(target.alias).ServeHTTP(w, r.WithContext(ctx))
+		a.serveSSERequest(w, r, target)
 	})
+}
+
+// handleRequestOrigin refuses a request whose Origin header is not in the
+// configured policy and answers an allowed browser request with CORS headers.
+func (a *AegisServer) handleRequestOrigin(w http.ResponseWriter, r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	a.mu.RLock()
+	policy := a.originPolicy
+	a.mu.RUnlock()
+	if !policy.allows(origin) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return false
+	}
+	applyCORSHeaders(w, origin)
+	return true
+}
+
+func (a *AegisServer) serveSSERequest(w http.ResponseWriter, r *http.Request, target sseEndpointRequest) {
+	requestedAlias := target.endpointAlias
+	if target.found {
+		requestedAlias = target.alias
+	}
+
+	access, err := a.authenticateSSERequest(r, requestedAlias)
+	if err == nil && !target.found {
+		err = fmt.Errorf("bearer token is not authorized for this endpoint")
+	}
+	if err != nil {
+		setBearerChallenge(w, err)
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+
+	ctx := withSSESessionContext(context.WithValue(r.Context(), accessContextKey{}, access))
+	a.sseHandlerForAlias(target.alias).ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (a *AegisServer) authenticateSSERequest(r *http.Request, requestedAlias string) (accessContext, error) {
@@ -159,21 +218,7 @@ func (a *AegisServer) authenticateSSERequest(r *http.Request, requestedAlias str
 	if sessionID != "" {
 		return a.authenticateSSESessionRequest(r, sessionID, requestedAlias)
 	}
-
-	token := extractAPIKeyFromRequest(r)
-	if token == "" {
-		return accessContext{}, fmt.Errorf("missing bearer token")
-	}
-
-	alias, ok := a.aliasForAPIKey(token)
-	if !ok {
-		return accessContext{}, fmt.Errorf("invalid bearer token")
-	}
-	if alias != requestedAlias {
-		return accessContext{}, fmt.Errorf("bearer token is not authorized for this endpoint")
-	}
-
-	return newAccessContext(token, alias), nil
+	return a.authenticateBearerRequest(r, requestedAlias)
 }
 
 func (a *AegisServer) authenticateSSESessionRequest(r *http.Request, sessionID, requestedAlias string) (accessContext, error) {
@@ -207,6 +252,7 @@ type sseEndpointRequest struct {
 	endpointAlias string
 	alias         string
 	found         bool
+	streamable    bool
 }
 
 func (a *AegisServer) resolveSSEEndpointPath(path string) (sseEndpointRequest, bool) {
@@ -230,11 +276,11 @@ func (a *AegisServer) resolveSSEEndpointPath(path string) (sseEndpointRequest, b
 	if len(parts) != 2 {
 		return sseEndpointRequest{}, false
 	}
-	if parts[1] != "sse" && parts[1] != "message" {
+	if parts[1] != "sse" && parts[1] != "message" && parts[1] != "http" {
 		return sseEndpointRequest{}, false
 	}
 
-	request := sseEndpointRequest{endpointAlias: parts[0]}
+	request := sseEndpointRequest{endpointAlias: parts[0], streamable: parts[1] == "http"}
 	a.mu.RLock()
 	alias, ok := a.pathAliases[parts[0]]
 	a.mu.RUnlock()

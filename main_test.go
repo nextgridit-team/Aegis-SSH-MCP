@@ -75,3 +75,22 @@ func TestResolveDirPrefersEnvironment(t *testing.T) {
 		t.Fatalf("resolveDir = %q, want environment value", got)
 	}
 }
+
+func TestAllowedOriginsFromEnv(t *testing.T) {
+	t.Setenv("AEGIS_SSE_ALLOWED_ORIGINS", "")
+	if got := allowedOriginsFromEnv(); got != nil {
+		t.Fatalf("empty setting produced %v", got)
+	}
+
+	t.Setenv("AEGIS_SSE_ALLOWED_ORIGINS", "https://one.example, https://two.example")
+	got := allowedOriginsFromEnv()
+	if len(got) != 2 || got[0] != "https://one.example" || got[1] != "https://two.example" {
+		t.Fatalf("parsed origins = %v", got)
+	}
+
+	t.Setenv("AEGIS_SSE_ALLOWED_ORIGINS", "https://one.example,")
+	got = allowedOriginsFromEnv()
+	if len(got) != 2 || got[1] != "" {
+		t.Fatalf("empty entry was not preserved for validation: %v", got)
+	}
+}

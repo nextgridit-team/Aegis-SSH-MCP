@@ -180,9 +180,34 @@ type harnessOptions struct {
 	betaOutput  string
 }
 
+// syncBuffer is a mutex-protected byte buffer for audit output, safe to read
+// while a background request is still writing its record.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(data)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *syncBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
 type isolationHarness struct {
 	server *AegisServer
-	audit  *bytes.Buffer
+	audit  *syncBuffer
 	alpha  *sshFixture
 	beta   *sshFixture
 }
@@ -216,7 +241,7 @@ func newIsolationHarness(t *testing.T, opts harnessOptions) *isolationHarness {
 	writeFixtureConfig(t, configsDir, keysDir, alpha, alphaHostKey, alphaClientKey, "alpha-host", "token-alpha", opts.alphaLimit)
 	writeFixtureConfig(t, configsDir, keysDir, beta, betaHostKey, betaClientKey, "beta-host", "token-beta", 0)
 
-	var logBuf bytes.Buffer
+	var logBuf syncBuffer
 	server, err := NewAegisServer(configsDir, rulesDir, audit.NewWithWriter(&logBuf))
 	if err != nil {
 		t.Fatalf("new server: %v", err)
@@ -289,7 +314,7 @@ func resultText(t *testing.T, res *mcpsdk.CallToolResult) string {
 	return sb.String()
 }
 
-func decodeAudit(t *testing.T, buf *bytes.Buffer) []map[string]any {
+func decodeAudit(t *testing.T, buf interface{ String() string }) []map[string]any {
 	t.Helper()
 
 	var entries []map[string]any
