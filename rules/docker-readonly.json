@@ -17,7 +17,7 @@
   "whitelist_regex": [
     "^docker\\s+(ps|images|stats|logs|inspect|info|version|network\\s+ls|volume\\s+ls)",
     "^docker\\s+compose\\s+(ps|logs|config)",
-    "^systemctl\\s+(status|is-active|is-enabled)\\s+",
+    "^systemctl\\s+(status|is-active|is-enabled)(?: (?:--(?:no-pager|no-legend|plain|full|all|quiet|value|recursive|show-types|reverse|after|before|failed|now|no-block|no-ask-password|wait|user|system)|--(?:type|state|property|lines|output)(?:=|\\s+)(?:\\S+|'[^']*')|-[alqr]+|-(?:t|p|n|o)(?:\\S+|\\s+(?:\\S+|'[^']*'))))* (?:[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*|'[^-'\\s][^'\\s]*')(?: (?:(?:--(?:no-pager|no-legend|plain|full|all|quiet|value|recursive|show-types|reverse|after|before|failed|now|no-block|no-ask-password|wait|user|system)|--(?:type|state|property|lines|output)(?:=|\\s+)(?:\\S+|'[^']*')|-[alqr]+|-(?:t|p|n|o)(?:\\S+|\\s+(?:\\S+|'[^']*')))|(?:[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*|'[^-'\\s][^'\\s]*')))*$",
     "^journalctl(?: (?:-[abexqrlkmN]+|-[abexqrlkmN]*[unopStTgF](?:\\S+|\\s+(?:\\S+|'[^']*'))|-b -?[0-9]+|--(?:dmesg|system|user|merge|no-pager|full|utc|reverse|catalog|pager-end|quiet|all|disk-usage|list-boots|no-hostname|verify|no-full|show-cursor|no-show-cursor)|--(?:unit|lines|output|priority|since|until|identifier|exclude-identifier|grep|field|output-fields|boot)(?:=|\\s+)(?:\\S+|'[^']*')))+$",
     "^df\\b",
     "^free\\b",
@@ -31,6 +31,7 @@
   ],
   "blacklist_regex": [
     "^journalctl(\\s+.*)?\\s(-f|--follow|--file|--directory|--root|--image|--machine|--rotate|--vacuum-(time|size|files)(=\\S+)?|--flush|--relinquish-var|--smart-relinquish-var|--setup-keys)(=|\\s|$)",
+    "^(?:systemctl|hostnamectl|timedatectl)(\\s+.*)?\\s(-H|-M|--host|--machine)",
     "rm\\s",
     "rmdir\\s",
     "mkfs",
