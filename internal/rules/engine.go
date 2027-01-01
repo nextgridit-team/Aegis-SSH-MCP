@@ -49,6 +49,12 @@ type ValidationResult struct {
 	// failed.  A caller that records the executable in a log may record the
 	// name only when this is true or Passed is true.
 	ExecutableWhitelisted bool
+	// AllowListMiss reports whether the refusal comes solely from the
+	// command matching no allow-list entry.  A command refused by a blacklist
+	// pattern, the parent-directory operand check, a pipeline filter rule or
+	// an unknown profile leaves this false.  A rule request may be filed only
+	// when this is true.
+	AllowListMiss bool
 }
 
 type commandView struct {
@@ -284,8 +290,9 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 		if !executableWhitelisted {
 			return ValidationResult{
-				Passed: false,
-				Reason: label + " executable does not match any whitelist pattern in profile " + profileName,
+				Passed:        false,
+				Reason:        label + " executable does not match any whitelist pattern in profile " + profileName,
+				AllowListMiss: true,
 			}
 		}
 	}
@@ -303,6 +310,7 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 				Passed:                false,
 				Reason:                label + " arguments do not match any whitelist pattern in profile " + profileName,
 				ExecutableWhitelisted: executableWhitelisted,
+				AllowListMiss:         true,
 			}
 		}
 	}
@@ -320,6 +328,7 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 				Passed:                false,
 				Reason:                label + " does not match any whitelist pattern in profile " + profileName,
 				ExecutableWhitelisted: executableWhitelisted,
+				AllowListMiss:         true,
 			}
 		}
 	}
