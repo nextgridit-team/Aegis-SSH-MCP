@@ -5,9 +5,11 @@
 // The record is deliberately minimal.  It identifies who asked (a stable
 // actor label derived from the caller credential), which configured host was
 // addressed, the operation class, the decision, how long it took and a
-// per-request correlation ID.  Command arguments and command output are never
-// stored: they can contain credentials, private data or response content that
-// must not end up in a log aggregator.
+// per-request correlation ID.  Command arguments and command output are not
+// stored by default: they can contain credentials, private data or response
+// content that must not end up in a log aggregator.  A host config can opt in
+// to the cleaned command text with log_commands; command output is still never
+// stored.
 package audit
 
 import (
@@ -19,6 +21,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -36,14 +39,26 @@ type Entry struct {
 	// ConfiguredHost is the alias of the host config that served the call,
 	// never the caller-supplied target argument.
 	ConfiguredHost string `json:"configured_host,omitempty"`
-	// OperationClass is the parsed executable name (for example "uptime"),
-	// or "unclassified" when the request could not be parsed or the name is
-	// not a plain program name.
+	// OperationClass is the validated executable name (for example "uptime")
+	// when the rule profile accepted the executable, or "unclassified" when
+	// the request could not be parsed or the executable was not accepted.
 	OperationClass string `json:"operation_class"`
 	// Decision is one of: PASS | FAIL | ERROR | CANCELLED | SYSTEM.
 	Decision string `json:"decision"`
 	// Reason is a short, non-sensitive explanation for a non-PASS decision.
 	Reason string `json:"reason,omitempty"`
+	// AgentReason is the caller-supplied claim explaining why the command was
+	// sent.  It is untrusted text sanitized to one line of at most 300
+	// characters and never influences a decision.
+	AgentReason string `json:"agent_reason,omitempty"`
+	// Command is the command text for this attempt when the host enables
+	// log_commands.  It holds the normalized text that was checked or sent
+	// when the command parsed, and the cleaned received text otherwise.  It
+	// is omitted while log_commands is off.
+	Command string `json:"command,omitempty"`
+	// TargetHost is the caller-requested target host of a dynamic profile
+	// while log_commands is on.  It is never set for a fixed host config.
+	TargetHost string `json:"target_host,omitempty"`
 	// ExitCode is the remote command exit status for executed commands.
 	ExitCode   int   `json:"exit_code,omitempty"`
 	DurationMs int64 `json:"duration_ms"`
@@ -113,10 +128,12 @@ func (l *Logger) System(action, decision, reason string) {
 
 var operationClassPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 
-// OperationClass normalises a parsed executable name into a bounded,
-// non-sensitive class label.  Anything that does not look like a plain
-// program name collapses to "unclassified" so a crafted token cannot smuggle
-// data into the audit stream.
+// OperationClass normalises an executable name into a bounded label for the
+// audit stream.  A value that does not look like a plain program name
+// collapses to "unclassified".  The label bounds the shape and length of the
+// text but cannot judge its meaning, so a caller must record a refused
+// command's executable only when the rule profile accepted it, and record
+// "unclassified" otherwise.
 func OperationClass(executable string) string {
 	if operationClassPattern.MatchString(executable) {
 		return executable
@@ -133,6 +150,53 @@ func Reason(reason string) string {
 		reason = reason[:maxReasonLength] + " ...[truncated]"
 	}
 	return reason
+}
+
+// NormalizeAgentReason returns a caller-supplied reason as one line without
+// applying the length limit.  It is untrusted text: every rune with no visible
+// glyph (control characters, line breaks, Unicode format characters such as
+// zero-width space and bidi overrides, variation selectors, fillers and other
+// separators) and every combining mark that does not follow a base character
+// collapses to a single space, white space runs are normalized, and the result
+// is trimmed.  A reason with no visible character normalizes to the empty
+// string.
+func NormalizeAgentReason(reason string) string {
+	var b strings.Builder
+	pendingSpace := false
+	canAttach := false
+
+	for _, r := range reason {
+		mark := isAttachingMark(r)
+		if isInvisibleRune(r) || (mark && !canAttach) {
+			pendingSpace = b.Len() > 0
+			canAttach = false
+			continue
+		}
+		if pendingSpace {
+			b.WriteByte(' ')
+			pendingSpace = false
+		}
+		b.WriteRune(r)
+		if !mark {
+			canAttach = true
+		}
+	}
+	return strings.TrimRight(b.String(), " ")
+}
+
+// AgentReason normalizes a caller-supplied reason for the audit record and
+// caps it at maxReasonLength characters.  It is untrusted text: every rune
+// with no visible glyph and every combining mark that does not follow a base
+// character is collapsed to a space.  A reason with no visible character
+// normalizes to the empty string.  The value is only a recorded claim; it
+// never affects command validation or execution.
+func AgentReason(reason string) string {
+	normalized := NormalizeAgentReason(reason)
+	runes := []rune(normalized)
+	if len(runes) <= maxReasonLength {
+		return normalized
+	}
+	return strings.TrimRight(string(runes[:maxReasonLength]), " ")
 }
 
 // ActorID derives a stable, non-reversible caller label from a bearer token.

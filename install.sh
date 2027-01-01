@@ -16,6 +16,7 @@ set_defaults() {
     AEGIS_DIR_ARG=""
     AEGIS_VERSION=""
     AEGIS_VERSION_SET=0
+    AEGIS_FILE_REF_ARG=""
     AEGIS_PORT=8443
     AEGIS_PORT_SET=0
     AEGIS_DRY_RUN=0
@@ -56,9 +57,12 @@ debian-readonly
 docker-ops
 docker-readonly
 kubernetes-readonly
+linux-firewall-readonly
 logs-readonly
 network-diagnostics
+opnsense-readonly
 package-readonly
+panos-readonly
 proxmox-ops
 proxmox-readonly
 readonly-safe
@@ -77,6 +81,7 @@ usage() {
         "" \
         "  --dir <folder>        Install folder (default: ~/aegis-ssh-mcp)" \
         "  --version <tag>       Image tag to install: latest or a published tag (default: latest)" \
+        "  --file-ref <ref>      Download docker-compose.yml and the rule profiles from this branch, tag or commit instead of the ref that matches the image tag" \
         "  --port <port>         Host port for MCP over SSE, on 127.0.0.1 only (default: 8443)" \
         "  --host-name <name>    Short host alias, lowercase letters, digits and hyphens" \
         "  --host <address>      Hostname or IP address of the first host" \
@@ -91,6 +96,8 @@ usage() {
         "Without a terminal and without host options the script prepares the folder, starts" \
         "nothing and prints the next command. Without a terminal, adding a host requires" \
         "--fingerprint: a scanned host key is never trusted on its own." \
+        "The Compose file and bundled rule profiles are downloaded from the release that matches" \
+        "the image tag, or from --file-ref when it is given." \
         "The script never uses sudo, never installs Docker or other software, and publishes the" \
         "gateway on 127.0.0.1 only. Running it again updates the image and keeps configs, keys," \
         "tokens and changed rule profiles. A digest-pinned AEGIS_IMAGE is kept, together with the installed rule profiles and docker-compose.yml."
@@ -229,6 +236,24 @@ validate_version_option() {
     fi
 }
 
+validate_file_ref_value() {
+    case "$1" in
+        '' | -* | '.' | *..* | *[!A-Za-z0-9._-]*)
+            return 1
+            ;;
+    esac
+    if [ "${#1}" -gt 128 ]; then
+        return 1
+    fi
+    return 0
+}
+
+validate_file_ref_option() {
+    if ! validate_file_ref_value "$1"; then
+        usage_error "The file ref \"$1\" is not a branch, tag or commit this script can use. Use one name of letters, digits, dots, hyphens or underscores, for example a commit id, or omit --file-ref to use the ref of the image tag."
+    fi
+}
+
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -252,6 +277,17 @@ parse_args() {
                 validate_version_option "${1#*=}"
                 AEGIS_VERSION=${1#*=}
                 AEGIS_VERSION_SET=1
+                shift
+                ;;
+            --file-ref)
+                [ "$#" -ge 2 ] || usage_error "--file-ref needs a branch, tag or commit."
+                validate_file_ref_option "$2"
+                AEGIS_FILE_REF_ARG=$2
+                shift 2
+                ;;
+            --file-ref=*)
+                validate_file_ref_option "${1#*=}"
+                AEGIS_FILE_REF_ARG=${1#*=}
                 shift
                 ;;
             --port)
@@ -704,6 +740,22 @@ resolve_version() {
             AEGIS_FILE_REF=$AEGIS_EFFECTIVE_VERSION
             ;;
     esac
+    if [ -n "$AEGIS_FILE_REF_ARG" ]; then
+        AEGIS_FILE_REF=$AEGIS_FILE_REF_ARG
+    fi
+}
+
+check_file_ref_target() {
+    if [ -z "$AEGIS_FILE_REF_ARG" ]; then
+        return 0
+    fi
+    if [ "$AEGIS_ADD_HOST" = 1 ]; then
+        die "--add-host uses the rule profiles already installed and downloads nothing, so --file-ref has no effect. Run the installer again without --add-host to download the Compose file and rule profiles from $AEGIS_FILE_REF_ARG."
+    fi
+    if [ "$AEGIS_DIGEST_PIN" = 1 ]; then
+        die "--file-ref cannot change the Compose file or rule profiles because this installation is pinned to the image digest $AEGIS_PINNED_IMAGE. Pass --version <tag> to move to a published tag, or run without --file-ref."
+    fi
+    return 0
 }
 
 version_label() {
@@ -1495,7 +1547,7 @@ print_host_finish() {
     printf '  }\n'
     printf '}\n\n'
     printf '3. Test the first host with this command:\n'
-    printf "cd %s && printf '%%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"aegis_ssh_%s\",\"arguments\":{\"command\":\"uptime\"}}}' | docker compose run --rm -T --no-deps -e AEGIS_TRANSPORT=stdio aegis-ssh-mcp\n\n" "$(shell_quote "$AEGIS_INSTALL_DIR")" "$finish_alias"
+    printf "cd %s && printf '%%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"1\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"aegis_ssh_%s\",\"arguments\":{\"command\":\"uptime\",\"reason\":\"Check that the host answers after installation\"}}}' | docker compose run --rm -T --no-deps -e AEGIS_TRANSPORT=stdio aegis-ssh-mcp\n\n" "$(shell_quote "$AEGIS_INSTALL_DIR")" "$finish_alias"
     printf 'Keep %s/keys and %s/configs private: they hold the private key and bearer tokens.\n' "$AEGIS_INSTALL_DIR" "$AEGIS_INSTALL_DIR"
     printf 'To add another host: run this command again with --add-host.\n'
     printf 'To update later: cd %s && docker compose pull && docker compose up -d\n' "$(shell_quote "$AEGIS_INSTALL_DIR")"
@@ -1609,6 +1661,7 @@ run_install() {
     if [ "$AEGIS_EXISTING" = 1 ]; then
         existing_settings
         resolve_version
+        check_file_ref_target
         if [ "$AEGIS_ADD_HOST" = 1 ]; then
             if [ "$AEGIS_PORT_SET" = 1 ] && [ "$AEGIS_PORT" != "$AEGIS_EXISTING_PORT" ]; then
                 die "--add-host keeps the existing gateway port $AEGIS_EXISTING_PORT. Run a normal update with --port to change the port."

@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
 )
 
@@ -33,16 +35,27 @@ func TestBuildHostAccessStateBuildsSingleHostTokenMap(t *testing.T) {
 func TestBuildHostAccessStateRejectsSharedTokenAcrossHosts(t *testing.T) {
 	t.Parallel()
 
+	const sharedToken = "synthetic-shared-token"
 	cfgs := []*config.HostConfig{
-		{Alias: "proxmox-node", APIKeys: []string{"shared-token"}},
-		{Alias: "dell-r820", APIKeys: []string{"shared-token"}},
+		{Alias: "proxmox-node", APIKeys: []string{sharedToken}},
+		{Alias: "dell-r820", APIKeys: []string{sharedToken}},
 	}
 
 	_, _, err := buildHostAccessState(cfgs)
 	if err == nil {
 		t.Fatal("expected shared token error")
 	}
-	if !strings.Contains(err.Error(), `bearer token "shared-token" is assigned to both "proxmox-node" and "dell-r820"`) {
+	message := err.Error()
+	if strings.Contains(message, sharedToken) {
+		t.Fatalf("error text leaked the bearer token: %q", message)
+	}
+	want := fmt.Sprintf(
+		`bearer token %q is assigned to both %q and %q`,
+		audit.ActorID(sharedToken),
+		"proxmox-node",
+		"dell-r820",
+	)
+	if !strings.Contains(message, want) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

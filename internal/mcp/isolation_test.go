@@ -35,9 +35,16 @@ type sshFixture struct {
 	output    string
 	delay     time.Duration
 
-	mu    sync.Mutex
-	auths int
-	execs int
+	mu       sync.Mutex
+	auths    int
+	execs    int
+	commands []string
+}
+
+func (f *sshFixture) executedCommands() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.commands...)
 }
 
 func newSSHFixture(t *testing.T, hostKey gossh.Signer, authorize gossh.PublicKey, output string, delay time.Duration) *sshFixture {
@@ -110,6 +117,11 @@ func (f *sshFixture) handle(conn net.Conn) {
 				}
 				f.mu.Lock()
 				f.execs++
+				var command struct{ Command string }
+				if err := gossh.Unmarshal(req.Payload, &command); err != nil {
+					command.Command = ""
+				}
+				f.commands = append(f.commands, command.Command)
 				f.mu.Unlock()
 				_ = req.Reply(true, nil)
 				if f.delay > 0 {
@@ -303,20 +315,20 @@ func TestCallerKeysAndHostIdentitiesAreIsolated(t *testing.T) {
 	alphaHandler := h.server.makeToolHandler("alpha-host")
 	betaHandler := h.server.makeToolHandler("beta-host")
 
-	resAlpha := callHostTool(t, alphaHandler, ctxAlpha, map[string]any{"command": "uptime"})
+	resAlpha := callHostTool(t, alphaHandler, ctxAlpha, map[string]any{"command": "uptime", "reason": "check host availability"})
 	if resAlpha.IsError || !strings.Contains(resultText(t, resAlpha), "alpha-up") {
 		t.Fatalf("alpha caller should reach alpha host: %+v", resAlpha)
 	}
-	resBeta := callHostTool(t, betaHandler, ctxBeta, map[string]any{"command": "uptime"})
+	resBeta := callHostTool(t, betaHandler, ctxBeta, map[string]any{"command": "uptime", "reason": "check host availability"})
 	if resBeta.IsError || !strings.Contains(resultText(t, resBeta), "beta-up") {
 		t.Fatalf("beta caller should reach beta host: %+v", resBeta)
 	}
 
-	crossAlpha := callHostTool(t, alphaHandler, ctxBeta, map[string]any{"command": "uptime"})
+	crossAlpha := callHostTool(t, alphaHandler, ctxBeta, map[string]any{"command": "uptime", "reason": "check host availability"})
 	if !crossAlpha.IsError || !strings.Contains(resultText(t, crossAlpha), "not authorized") {
 		t.Fatalf("beta caller reached alpha host: %+v", crossAlpha)
 	}
-	crossBeta := callHostTool(t, betaHandler, ctxAlpha, map[string]any{"command": "uptime"})
+	crossBeta := callHostTool(t, betaHandler, ctxAlpha, map[string]any{"command": "uptime", "reason": "check host availability"})
 	if !crossBeta.IsError {
 		t.Fatalf("alpha caller reached beta host: %+v", crossBeta)
 	}
@@ -358,18 +370,18 @@ func TestRevokedCallerKeyIsDeniedAtTheAuthLayer(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "https://aegis.local/mcp/alpha-host/sse", nil)
 	req.Header.Set("Authorization", "Bearer token-alpha")
-	ctx, err := h.server.authenticatedContextForRequest(req, "alpha-host")
+	access, err := h.server.authenticateSSERequest(req, "alpha-host")
 	if err != nil {
 		t.Fatalf("configured key was rejected: %v", err)
 	}
-	if access, _ := accessFromContext(ctx); access.Alias != "alpha-host" || access.Actor == "" {
+	if access.Alias != "alpha-host" || access.Actor == "" {
 		t.Fatalf("unexpected access context: %+v", access)
 	}
 
 	// A key for another host is denied before any command runs.
 	reqBeta := httptest.NewRequest("GET", "https://aegis.local/mcp/beta-host/sse", nil)
 	reqBeta.Header.Set("Authorization", "Bearer token-alpha")
-	if _, err := h.server.authenticatedContextForRequest(reqBeta, "beta-host"); err == nil {
+	if _, err := h.server.authenticateSSERequest(reqBeta, "beta-host"); err == nil {
 		t.Fatal("alpha key was accepted on the beta endpoint")
 	}
 
@@ -397,7 +409,7 @@ func TestRevokedCallerKeyIsDeniedAtTheAuthLayer(t *testing.T) {
 
 	req = httptest.NewRequest("GET", "https://aegis.local/mcp/alpha-host/sse", nil)
 	req.Header.Set("Authorization", "Bearer token-alpha")
-	if _, err := h.server.authenticatedContextForRequest(req, "alpha-host"); err == nil {
+	if _, err := h.server.authenticateSSERequest(req, "alpha-host"); err == nil {
 		t.Fatal("revoked key was still accepted")
 	}
 	if _, ok := h.server.aliasForAPIKey("token-alpha"); ok {
@@ -460,7 +472,7 @@ func TestFailedConfigReloadKeepsPreviousHostState(t *testing.T) {
 				t,
 				h.server.makeToolHandler("alpha-host"),
 				withAccessContext(context.Background(), "token-alpha", "alpha-host"),
-				map[string]any{"command": "uptime"},
+				map[string]any{"command": "uptime", "reason": "check that the previous host configuration still serves"},
 			)
 			if res.IsError || !strings.Contains(resultText(t, res), "alpha-up") {
 				t.Fatalf("previous host configuration did not keep serving: %+v", res)
@@ -486,12 +498,12 @@ func TestAuditOmitsArgumentsSecretsAndResponseContent(t *testing.T) {
 	ctxAlpha := withAccessContext(context.Background(), "token-alpha", "alpha-host")
 	handler := h.server.makeToolHandler("alpha-host")
 
-	blocked := callHostTool(t, handler, ctxAlpha, map[string]any{"command": "uptime " + argumentSecret})
+	blocked := callHostTool(t, handler, ctxAlpha, map[string]any{"command": "uptime " + argumentSecret, "reason": "check host availability"})
 	if !blocked.IsError {
 		t.Fatalf("command with unexpected argument should be blocked: %+v", blocked)
 	}
 
-	allowed := callHostTool(t, handler, ctxAlpha, map[string]any{"command": "uptime"})
+	allowed := callHostTool(t, handler, ctxAlpha, map[string]any{"command": "uptime", "reason": "check host availability"})
 	if allowed.IsError || !strings.Contains(resultText(t, allowed), responseSecret) {
 		t.Fatalf("expected command output to reach the caller: %+v", allowed)
 	}
@@ -524,7 +536,7 @@ func TestOutputLimitTruncatesToolResponse(t *testing.T) {
 	})
 
 	ctxAlpha := withAccessContext(context.Background(), "token-alpha", "alpha-host")
-	res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctxAlpha, map[string]any{"command": "uptime"})
+	res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctxAlpha, map[string]any{"command": "uptime", "reason": "check host availability"})
 	text := resultText(t, res)
 	if strings.Contains(text, marker) {
 		t.Fatalf("response exceeded the output limit: %q", text)
@@ -552,7 +564,7 @@ func TestCancellationIsAuditedAndStopsTheCommand(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctx, map[string]any{"command": "uptime"})
+	res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctx, map[string]any{"command": "uptime", "reason": "check host availability"})
 	if !res.IsError {
 		t.Fatalf("cancelled call should return an error: %+v", res)
 	}

@@ -1,0 +1,22 @@
+{
+  "profile_name": "opnsense-readonly",
+  "executable_whitelist_regex": [
+    "^pfctl$"
+  ],
+  "whitelist_regex": [
+    "^pfctl -(si|sr|st)$",
+    "^pfctl -T show$",
+    "^pfctl -t [A-Za-z0-9][A-Za-z0-9_-]* -T show$"
+  ],
+  "blacklist_regex": [
+    "^pfctl(\\s+.*)?\\s-(n?f|F|e|d|k|K)(\\s|$).*$",
+    "^pfctl(\\s+.*)?\\s-T\\s+(add|delete|flush|kill|replace|load|expire|zero|test)(\\s|$).*$",
+    "^(.*[\\s=/])?\\.\\.([\\s/].*)?$",
+    "^.*;.*$",
+    "^.*&&.*$",
+    "^.*\\|\\|.*$",
+    "^.*>.*$",
+    "^.*`.*$",
+    "^.*\\$\\(.*$"
+  ]
+}

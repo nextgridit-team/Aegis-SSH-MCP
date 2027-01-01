@@ -470,7 +470,7 @@ class InstallScriptTests(unittest.TestCase):
     def test_help_and_usage_errors(self):
         result = self.run_script("--help")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for text in ("--host-name", "--fingerprint", "--add-host", "--dry-run", "--port", "--version"):
+        for text in ("--host-name", "--fingerprint", "--add-host", "--dry-run", "--port", "--version", "--file-ref"):
             self.assertIn(text, result.stdout)
         bad_cases = [
             ["--unknown"],
@@ -485,6 +485,12 @@ class InstallScriptTests(unittest.TestCase):
             ["--profile", "Bad_Profile"],
             ["--fingerprint", "SHA256:short"],
             ["--version", "bad tag"],
+            ["--file-ref"],
+            ["--file-ref", ""],
+            ["--file-ref", "-x"],
+            ["--file-ref", "../main"],
+            ["--file-ref", "bad ref"],
+            ["--file-ref", "swarm/main"],
             ["--dir"],
         ]
         for args in bad_cases:
@@ -573,7 +579,17 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.stdout.count(token), 1, "the token is shown once at the end")
         self.assertIn(f'"Authorization": "Bearer {token}"', result.stdout)
         self.assertIn(f"aegis_ssh_{config['alias']}", result.stdout)
-        self.assertIn('"command":"uptime"', result.stdout)
+        self.assertIn(
+            '"arguments":{"command":"uptime","reason":"Check that the host answers after installation"}',
+            result.stdout,
+        )
+        check_start = result.stdout.index('\'{"jsonrpc":"2.0","id":2')
+        check_end = result.stdout.index("'", check_start + 1)
+        check_call = json.loads(result.stdout[check_start + 1 : check_end])
+        self.assertEqual(
+            check_call["params"]["arguments"],
+            {"command": "uptime", "reason": "Check that the host answers after installation"},
+        )
         self.assertIn("docker compose run --rm -T --no-deps", result.stdout)
 
         calls = self.log_text()
@@ -828,6 +844,70 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("/v1.2.3/docker-compose.yml", self.log_text())
         env = self.read_env(target)
         self.assertEqual(env["AEGIS_IMAGE"], f"{IMAGE_NAME}:v1.2.3")
+
+    def test_file_ref_downloads_files_from_that_ref(self):
+        target = self.root / "install-file-ref"
+        result = self.run_script("--file-ref", "v9.9.9", *self.host_args(target))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.log_text()
+        self.assertIn("/Aegis-SSH-MCP/v9.9.9/docker-compose.yml", calls)
+        self.assertIn("/Aegis-SSH-MCP/v9.9.9/rules/readonly-safe.json", calls)
+        self.assertIn("/Aegis-SSH-MCP/v9.9.9/rules/linux-firewall-readonly.json", calls)
+        self.assertNotIn("/Aegis-SSH-MCP/main/", calls)
+        self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], f"{IMAGE_NAME}:latest")
+
+    def test_file_ref_wins_over_the_version_ref(self):
+        target = self.root / "install-file-ref-version"
+        result = self.run_script("--file-ref=release-1.2", "--version", "v1.2.3", *self.host_args(target))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.log_text()
+        self.assertIn("/Aegis-SSH-MCP/release-1.2/rules/readonly-safe.json", calls)
+        self.assertNotIn("/v1.2.3/", calls)
+        self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], f"{IMAGE_NAME}:v1.2.3")
+
+    def test_file_ref_applies_to_an_update(self):
+        target = self.root / "install-file-ref-update"
+        first = self.run_script(*self.host_args(target))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.log.unlink()
+        second = self.run_script("--dir", str(target), "--file-ref", "v9.9.9")
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("/Aegis-SSH-MCP/v9.9.9/docker-compose.yml", self.log_text())
+        self.assertIn("/Aegis-SSH-MCP/v9.9.9/rules/readonly-safe.json", self.log_text())
+
+    def test_file_ref_refused_when_nothing_downloads(self):
+        target = self.root / "install-file-ref-nothing"
+        first = self.run_script(*self.host_args(target))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        digest = "sha256:" + "a1" * 32
+        pinned_image = f"{IMAGE_NAME}@{digest}"
+        env_path = target / ".env"
+        lines = [
+            f"AEGIS_IMAGE={pinned_image}" if line.startswith("AEGIS_IMAGE=") else line
+            for line in env_path.read_text(encoding="utf-8").splitlines()
+        ]
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.log.unlink()
+
+        pinned = self.run_script("--dir", str(target), "--file-ref", "v9.9.9")
+        self.assertEqual(pinned.returncode, 1, pinned.stdout + pinned.stderr)
+        self.assertIn("pinned to the image digest", pinned.stderr)
+        self.assertNotIn("curl", self.log_text())
+
+        add = self.run_script(
+            "--dir", str(target), "--file-ref", "v9.9.9", "--add-host",
+            "--host-name", "db-01", "--host", "192.0.2.30", "--ssh-user", "ops",
+            "--fingerprint", self.host_fingerprint,
+        )
+        self.assertEqual(add.returncode, 1, add.stdout + add.stderr)
+        self.assertIn("--add-host uses the rule profiles already installed", add.stderr)
+        self.assertNotIn("curl", self.log_text())
+        self.assertFalse((target / "configs" / "db-01.json").exists())
+
+        moved = self.run_script("--dir", str(target), "--version", "latest", "--file-ref", "v9.9.9")
+        self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+        self.assertIn("/Aegis-SSH-MCP/v9.9.9/docker-compose.yml", self.log_text())
+        self.assertEqual(self.read_env(target)["AEGIS_IMAGE"], f"{IMAGE_NAME}:latest")
 
     def test_second_run_updates_image_and_keeps_user_changes(self):
         target = self.root / "install-update"

@@ -11,13 +11,14 @@ Core flow:
 
 1. Receive an MCP tool call.
 2. Map that tool call to a configured fixed host alias or dynamic profile alias.
-3. Parse the command into executable plus arguments.
-4. Allow limited pipelines through safe text filters for one-shot output shaping.
-5. Reject redirects, chaining, and command substitution.
-6. Rebuild the argv into a shell-safe normalized command string.
+3. Read and sanitize the `reason` argument; refuse a missing required reason before any connection.
+4. Parse the command into executable plus arguments.
+5. Allow limited pipelines through safe text filters for one-shot output shaping.
+6. Reject redirects, chaining, and command substitution.
 7. Validate the parsed command against the rule profile and the pipeline filter rules.
-8. Execute that normalized command over a single SSH session only if validation passed.
-9. Return output and write an audit record.
+8. Rebuild the argv into a shell-safe normalized command string.
+9. Execute that normalized command over a single SSH session only if validation passed.
+10. Return output and write an audit record.
 
 ## Current Architecture
 
@@ -31,6 +32,15 @@ The server exposes:
 Config files can be fixed host configs or dynamic profile configs. Dynamic
 profiles use the same tool-name pattern, but add a required `host` argument to
 the MCP tool schema and copy that value into a temporary execution config.
+
+Every host tool also accepts a `reason` argument: one short sentence about the
+goal of the command. It is required by default and is listed as required in the
+MCP tool schema; a host config with `"require_reason": false` makes it optional
+in both the schema and the handler. A missing or empty required reason, or one
+with no visible character, is refused before any connection is made. The
+sanitized reason is recorded in the audit record as `agent_reason`; it never
+affects validation and is never sent to the SSH host. A config reload rebuilds
+the tool definition, so a changed `require_reason` value shows in `tools/list`.
 
 Primary deployment transport:
 
@@ -103,72 +113,111 @@ That last point matters: config changes apply to existing SSE sessions without r
 ```text
 .
 |-- .dockerignore
-|-- .github/
-|   `-- workflows/
-|       `-- docker-publish.yml
+|-- .github
+|   `-- workflows
+|       |-- docker-publish.yml
+|       `-- vulnerability-scan.yml
 |-- .gitignore
+|-- .golangci.yml
 |-- Dockerfile
 |-- LICENSE
 |-- README.md
 |-- TODO.md
-|-- certs/
+|-- certs
 |   `-- .gitkeep
-|-- configs/
+|-- ci_config_test.go
+|-- configs
 |   `-- example-host.json
 |-- docker-compose.yml
-|-- docs/
+|-- docs
 |   |-- FAQ.md
 |   |-- config.md
 |   |-- operations.md
 |   |-- readme-authoring.md
 |   |-- rules.md
 |   |-- security.md
-|   `-- tech-specs/
+|   `-- tech-specs
 |       `-- aegis-ssh-mcp-tech-spec.md
 |-- go.mod
 |-- go.sum
 |-- install.sh
-|-- internal/
-|   |-- audit/
+|-- internal
+|   |-- audit
+|   |   |-- agent_reason_test.go
+|   |   |-- command.go
+|   |   |-- command_test.go
+|   |   |-- invisible.go
 |   |   |-- logger.go
 |   |   `-- logger_test.go
-|   |-- command/
+|   |-- command
 |   |   |-- command.go
 |   |   `-- command_test.go
-|   |-- config/
+|   |-- config
 |   |   |-- loader.go
-|   |   `-- loader_test.go
-|   |-- mcp/
+|   |   |-- loader_test.go
+|   |   |-- require_reason_test.go
+|   |   `-- strict_config_test.go
+|   |-- mcp
 |   |   |-- access.go
 |   |   |-- access_test.go
+|   |   |-- audit_reason_test.go
 |   |   |-- isolation_test.go
+|   |   |-- log_command.go
+|   |   |-- log_command_test.go
+|   |   |-- operation_class_test.go
+|   |   |-- reason.go
+|   |   |-- reason_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
 |   |   |-- sse.go
-|   |   `-- sse_test.go
-|   |-- rules/
+|   |   |-- sse_auth_test.go
+|   |   |-- sse_startup_test.go
+|   |   |-- sse_test.go
+|   |   |-- sse_transport_test.go
+|   |   |-- tool_registry.go
+|   |   `-- tool_registry_test.go
+|   |-- redact
+|   |   |-- redact.go
+|   |   `-- redact_test.go
+|   |-- rules
 |   |   |-- bundled_profiles_test.go
 |   |   |-- docker_profile_test.go
 |   |   |-- docker_readonly_profile_test.go
 |   |   |-- engine.go
 |   |   |-- engine_test.go
-|   |   `-- logs_readonly_find_test.go
-|   `-- ssh/
-|       |-- executor.go
-|       |-- executor_test.go
-|       `-- permissions_test.go
-|-- keys/
+|   |   |-- firewall_profiles_test.go
+|   |   |-- logs_readonly_find_test.go
+|   |   |-- profile_operand_bounds_test.go
+|   |   |-- profile_strict_test.go
+|   |   |-- rejection_reason_test.go
+|   |   `-- validation_executable_test.go
+|   |-- ssh
+|   |   |-- executor.go
+|   |   |-- executor_test.go
+|   |   |-- permissions_test.go
+|   |   `-- redaction_test.go
+|   |-- strictjson
+|   |   |-- duplicate.go
+|   |   `-- duplicate_test.go
+|   `-- version
+|       |-- version.go
+|       `-- version_test.go
+|-- keys
 |   `-- .gitkeep
 |-- main.go
-|-- rules/
+|-- main_test.go
+|-- rules
 |   |-- debian-ops.json
 |   |-- debian-readonly.json
 |   |-- docker-ops.json
 |   |-- docker-readonly.json
 |   |-- kubernetes-readonly.json
+|   |-- linux-firewall-readonly.json
 |   |-- logs-readonly.json
 |   |-- network-diagnostics.json
+|   |-- opnsense-readonly.json
 |   |-- package-readonly.json
+|   |-- panos-readonly.json
 |   |-- proxmox-ops.json
 |   |-- proxmox-readonly.json
 |   |-- readonly-safe.json
@@ -177,9 +226,9 @@ That last point matters: config changes apply to existing SSE sessions without r
 |   |-- systemd-ops.json
 |   |-- ubuntu-ops.json
 |   `-- ubuntu-readonly.json
-|-- scripts/
+|-- scripts
 |   `-- verify-image.sh
-|-- tests/
+|-- tests
 |   |-- install_script_e2e.py
 |   |-- install_script_test.go
 |   `-- install_script_test.py
@@ -254,11 +303,13 @@ Security intent:
 
 Responsibilities:
 
-- parse host config JSON files strictly, rejecting unknown fields
+- parse host config JSON files strictly, rejecting unknown fields and repeated field names
 - validate required fields
-- validate and compile `redaction_patterns` regexes at load time
+- validate and compile `redaction_patterns` regexes at load time, requiring at least one pattern whenever `redaction_enabled` is true
 - apply default `ssh_port=22`
 - apply default `timeout_seconds=30`
+- default `require_reason` to true and allow an explicit false
+- default `log_commands` to false and allow an explicit true
 - apply default `command_timeout_seconds=30`
 - normalize and deduplicate `api_keys`
 - scan the `configs/` directory
@@ -267,7 +318,7 @@ Responsibilities:
 Important behavior:
 
 - one bad config file is skipped with a warning if it fails normal field validation
-- a config file with an unknown or misspelled field, invalid JSON, or an invalid regex in `redaction_patterns` fails the whole config scan, so a failed reload keeps the previous configuration active
+- a config file with an unknown or misspelled field, a repeated field name, invalid JSON, trailing content, an invalid regex in `redaction_patterns`, or `redaction_enabled` without patterns fails the whole config scan, so a failed reload keeps the previous configuration active
 - a config whose managed-host identity is missing or malformed fails the whole scan, because an unverified host must never be served even silently
 - duplicate aliases fail the full scan because tool identity collisions are unsafe
 
@@ -275,9 +326,9 @@ Important behavior:
 
 Responsibilities:
 
-- parse rule JSON strictly, rejecting unknown fields
+- parse rule JSON strictly, rejecting unknown fields and repeated field names
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
-- compile regex allowlists and blocklists
+- compile regex allowlists and blocklists, rejecting empty pattern entries
 - validate the first command's executable, arguments, and legacy full-command shapes
 - validate pipeline filter segments against the allowed filter list, options and operands
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
@@ -308,6 +359,15 @@ Responsibilities:
 - collect stdout, stderr, exit code
 - apply redaction before returning output
 
+### `internal/redact`
+
+Responsibilities:
+
+- apply host `redaction_patterns` regex substitutions to output and to the
+  logged `agent_reason`; a pattern that does not compile returns an error, so
+  output is never returned and a reason is never logged without the requested
+  redaction
+
 ### `internal/audit`
 
 Responsibilities:
@@ -315,6 +375,13 @@ Responsibilities:
 - emit structured JSON audit logs to `stderr`
 - serialize concurrent writes safely
 - log command and system events
+- normalize the untrusted `agent_reason` to one bounded line with no
+  invisible character; it is stored as a claim and never used to make a
+  decision
+- when a host enables `log_commands`, record the redacted command text as
+  `command` (normalized for parsed commands, cleaned received text otherwise)
+  and the requested dynamic target host as `target_host`, one line, capped at
+  2,000 characters; command output is still never stored
 
 ### `internal/mcp`
 
@@ -334,6 +401,12 @@ Key files:
   - host access index building
   - host-scoped access context helpers
   - alias visibility helpers
+- `reason.go`
+  - `reason` argument schema option and refusal message
+  - untrusted reason extraction, normalization and host redaction
+- `log_command.go`
+  - optional redacted command and target-host preparation
+  - warnings for hosts logging commands without redaction patterns
 - `server.go`
   - tool registration
   - config reload handling
@@ -361,6 +434,8 @@ Host config schema:
   "key_path": "/keys/my-server.pem",
   "password": "",
   "rule_profile": "readonly-safe",
+  "require_reason": true,
+  "log_commands": false,
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "max_output_bytes": 65536,
@@ -387,6 +462,8 @@ Dynamic profile schema:
   "key_path": "/keys/linux-dynamic.pem",
   "password": "",
   "rule_profile": "readonly-safe",
+  "require_reason": true,
+  "log_commands": false,
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "stealth_mode": false,
@@ -412,6 +489,8 @@ Notes:
 - `host_ip` is required for `host` configs and omitted for `dynamic` configs
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
+- `require_reason` defaults to true; a missing or empty `reason` argument is refused before any connection, and `false` makes the argument optional for fixed-call clients
+- `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload
 - `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `api_keys` are normalized with trimming and de-duplication
@@ -453,18 +532,13 @@ Behavior:
 
 - config changes trigger a full config rescan
 - rule changes trigger a full rules reload
-- host config updates refresh live config without duplicating the MCP tool registration
-- config type changes for an existing alias update the stored config, but clients may need to refresh their tool schema
-- removed hosts are deleted from the in-memory registry
+- host config updates refresh live config and replace the live MCP tool description and arguments
+- adding a host registers its MCP tool without restarting Aegis
+- removing a host deletes it from the in-memory registry and from the live MCP tool list
+- adding, changing or removing a host sends `notifications/tools/list_changed` to connected sessions, and the server advertises `tools.listChanged`
 - token-to-host mappings are rebuilt on every config sync
 - host-endpoint routing is rebuilt on every config sync
 - active SSE sessions pick up those token mapping changes on the next request
-
-Known limitation:
-
-- upstream MCP tool removal behavior is limited
-- if a host config is removed, some clients may keep showing the old tool name until they refresh
-- calls still fail safely because the backing config is removed
 
 ## Container and Deployment Model
 
@@ -512,9 +586,15 @@ Operator note:
 
 ## GitHub Actions Image Publishing
 
-Workflow:
+Workflows:
 
-- `.github/workflows/docker-publish.yml`
+- `.github/workflows/docker-publish.yml` — the `verify` job runs on pull
+  requests, the merge queue, pushes to `main`, tags and manual dispatch. It
+  checks `gofmt`, runs `golangci-lint` with the checked-in `.golangci.yml`,
+  runs `go vet`, the race tests and `govulncheck`, checks the compose file and
+  builds and smoke-tests the image.
+- `.github/workflows/vulnerability-scan.yml` — runs `govulncheck ./...` once a
+  week on `main` and on manual dispatch.
 
 Behavior:
 
@@ -526,6 +606,9 @@ Behavior:
 Important implementation detail:
 
 - the Dockerfile builder image is aligned to Go 1.27 because `go.mod` requires 1.27
+- both Dockerfile base images are pinned by digest (`golang:1.27-alpine@sha256:...`
+  and `gcr.io/distroless/static-debian12:nonroot@sha256:...`); see
+  [docs/operations.md](../operations.md) for how to renew them
 - the build uses `TARGETOS` and `TARGETARCH` so multi-arch GHCR publishing produces correct binaries for `amd64` and `arm64`
 
 ## Security Notes
@@ -535,6 +618,8 @@ Important implementation detail:
 - a normalized shell-safe command is executed instead
 - command validation occurs before any SSH connection attempt
 - host-scoped bearer tokens and host-scoped endpoints gate tool visibility and tool execution for SSE sessions
+- the `reason` argument is a claim by the agent: it never influences validation and is never sent to the host; the audit record stores at most 300 characters on one line as `agent_reason`, with host `redaction_patterns` applied when redaction is enabled
+- the raw command and its arguments are not stored in the audit record by default; a host that sets `log_commands` opts in to one line of at most 2,000 characters as `command` (plus `target_host` for a dynamic profile), redacted on the complete text before cleaning or shortening, and warned at start and reload when no redaction patterns are active; command output is never stored
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback

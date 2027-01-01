@@ -20,6 +20,7 @@ import (
 	"aegis-ssh-mcp/internal/config"
 	"aegis-ssh-mcp/internal/rules"
 	sshexec "aegis-ssh-mcp/internal/ssh"
+	"aegis-ssh-mcp/internal/version"
 )
 
 // AegisServer owns the MCP server, the rule engine, the config registry,
@@ -53,7 +54,12 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	}
 
 	hooks := &server.Hooks{}
-	mcpSrv := server.NewMCPServer("Aegis-SSH-MCP", "1.0.0", server.WithHooks(hooks))
+	mcpSrv := server.NewMCPServer(
+		"Aegis-SSH-MCP",
+		version.Version,
+		server.WithHooks(hooks),
+		server.WithToolCapabilities(true),
+	)
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -150,47 +156,6 @@ func (a *AegisServer) Stop() {
 	})
 }
 
-// registerHostTool adds an aegis_ssh_<alias> tool to the MCP server and stores
-// the config in the live registry.
-func (a *AegisServer) registerHostTool(cfg *config.HostConfig) {
-	toolName := "aegis_ssh_" + sanitizeAlias(cfg.Alias)
-
-	a.mu.Lock()
-	_, exists := a.configs[cfg.Alias]
-	a.configs[cfg.Alias] = cfg
-	a.mu.Unlock()
-
-	if exists {
-		fmt.Fprintf(os.Stderr, "[AEGIS] Tool updated: %s\n", toolName)
-		return
-	}
-
-	toolOptions := []mcp.ToolOption{
-		mcp.WithDescription(a.toolDescription(cfg)),
-	}
-	if cfg.ConfigType == config.ConfigTypeDynamic {
-		toolOptions = append(toolOptions, mcp.WithString(
-			"host",
-			mcp.Required(),
-			mcp.Description(
-				"The SSH target hostname or IP address to connect to for this request. The configured credentials and rule profile are still enforced.",
-			),
-		))
-	}
-	toolOptions = append(toolOptions, mcp.WithString(
-		"command",
-		mcp.Required(),
-		mcp.Description(
-			"The command to execute on the remote host. Aegis parses it into argv, validates the executable and arguments, then executes a normalized shell-safe form. Pipes through safe text filters like grep/head/tail are supported. Redirects, chaining, and command substitution are intentionally blocked.",
-		),
-	))
-
-	tool := mcp.NewTool(toolName, toolOptions...)
-
-	a.mcpSrv.AddTool(tool, a.makeToolHandler(cfg.Alias))
-	fmt.Fprintf(os.Stderr, "[AEGIS] Tool registered: %s\n", toolName)
-}
-
 func (a *AegisServer) toolDescription(cfg *config.HostConfig) string {
 	if cfg.ConfigType == config.ConfigTypeDynamic {
 		return fmt.Sprintf(
@@ -213,7 +178,7 @@ func (a *AegisServer) toolDescription(cfg *config.HostConfig) string {
 }
 
 // syncConfigs rescans the configs directory and applies any adds, updates,
-// or removals to the in-memory registry.
+// or removals to the in-memory registry and the MCP tool list.
 func (a *AegisServer) syncConfigs() error {
 	cfgs, err := config.ScanConfigDir(a.configsDir)
 	if err != nil {
@@ -224,14 +189,38 @@ func (a *AegisServer) syncConfigs() error {
 	if err != nil {
 		return err
 	}
+
+	a.mu.Lock()
+	previous := copyHostConfigs(a.configs)
+	removed := a.applyConfigState(cfgs, apiKeyAliases, pathAliases)
+	a.mu.Unlock()
+
+	a.applyToolChanges(previous, cfgs, removed)
+	a.warnUnredactedCommandLogging(cfgs)
+	return nil
+}
+
+func copyHostConfigs(configs map[string]*config.HostConfig) map[string]*config.HostConfig {
+	out := make(map[string]*config.HostConfig, len(configs))
+	for alias, cfg := range configs {
+		out[alias] = cfg
+	}
+	return out
+}
+
+// applyConfigState replaces the live registry with the scanned configs and
+// returns the aliases that were removed. The caller holds a.mu.
+func (a *AegisServer) applyConfigState(
+	cfgs []*config.HostConfig,
+	apiKeyAliases map[string]string,
+	pathAliases map[string]string,
+) []string {
 	desired := make(map[string]*config.HostConfig, len(cfgs))
 	for _, cfg := range cfgs {
 		desired[cfg.Alias] = cfg
-		a.registerHostTool(cfg)
 	}
 
 	removed := make([]string, 0)
-	a.mu.Lock()
 	for alias := range a.configs {
 		if _, keep := desired[alias]; keep {
 			continue
@@ -240,19 +229,12 @@ func (a *AegisServer) syncConfigs() error {
 		delete(a.sseServers, alias)
 		removed = append(removed, alias)
 	}
+	for alias, cfg := range desired {
+		a.configs[alias] = cfg
+	}
 	a.apiKeyAliases = apiKeyAliases
 	a.pathAliases = pathAliases
-	a.mu.Unlock()
-
-	for _, alias := range removed {
-		a.logger.System(
-			"remove_config:"+alias,
-			"SYSTEM",
-			"config removed during resync - tool will return error on next call",
-		)
-	}
-
-	return nil
+	return removed
 }
 
 func (a *AegisServer) reloadRules() {
@@ -286,24 +268,31 @@ func (a *AegisServer) registerIntrospectionTool() {
 		}
 		a.mu.RUnlock()
 
-		visibleAliases := visibleAliasesForContext(ctx, aliases)
-		visibleLabel := strings.Join(visibleAliases, ", ")
-		if visibleLabel == "" {
-			visibleLabel = "none"
-		}
-
-		msg := fmt.Sprintf(
-			"Aegis-SSH-MCP v1.0.0\n"+
-				"Uptime        : %s\n"+
-				"Hosts         : %d (%s)\n"+
-				"Rule profiles : %v\n",
-			time.Since(start).Round(time.Second),
-			len(visibleAliases),
-			visibleLabel,
-			a.ruleEngine.ProfileNames(),
-		)
+		msg := statusMessage(start, visibleAliasesForContext(ctx, aliases), a.ruleEngine.ProfileNames())
 		return mcp.NewToolResultText(msg), nil
 	})
+}
+
+// statusMessage assembles the aegis_status answer. The version line reads the
+// build version from the version package so it always matches the start banner
+// and the initialize serverInfo.
+func statusMessage(start time.Time, visibleAliases []string, profiles []string) string {
+	visibleLabel := strings.Join(visibleAliases, ", ")
+	if visibleLabel == "" {
+		visibleLabel = "none"
+	}
+
+	return fmt.Sprintf(
+		"Aegis-SSH-MCP %s\n"+
+			"Uptime        : %s\n"+
+			"Hosts         : %d (%s)\n"+
+			"Rule profiles : %v\n",
+		version.Version,
+		time.Since(start).Round(time.Second),
+		len(visibleAliases),
+		visibleLabel,
+		profiles,
+	)
 }
 
 // makeToolHandler returns the ToolHandlerFunc for a specific host alias.
@@ -313,21 +302,35 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 		correlationID := audit.NewCorrelationID()
 		actor := actorFromContext(ctx)
 
+		a.mu.RLock()
+		cfg, exists := a.configs[alias]
+		a.mu.RUnlock()
+
+		agentReason := sanitizedAgentReason(rawAgentReason(req), cfg)
+		targetHost := requestedTargetHost(cfg, req)
+		commandText := ""
+
 		// logDecision stamps every request-scoped field that the handler knows
 		// up front.  Callers only supply the decision-specific fields, so no
-		// audit path can forget the correlation ID, actor or host.
+		// audit path can forget the correlation ID, actor, host or agent reason.
 		logDecision := func(entry audit.Entry) {
 			entry.CorrelationID = correlationID
 			entry.Actor = actor
 			entry.ConfiguredHost = alias
 			entry.OperationClass = audit.OperationClass(entry.OperationClass)
 			entry.Reason = audit.Reason(entry.Reason)
+			entry.AgentReason = agentReason
+			if cfg != nil && cfg.LogCommands {
+				entry.Command = loggedCommand(commandText, cfg)
+				entry.TargetHost = loggedTargetHost(targetHost, cfg)
+			}
 			entry.DurationMs = time.Since(start).Milliseconds()
 			a.logger.Log(entry)
 		}
 
 		rawCommand, _ := req.Params.Arguments["command"].(string)
 		rawCommand = strings.TrimSpace(rawCommand)
+		commandText = rawCommand
 		if rawCommand == "" {
 			logDecision(audit.Entry{
 				OperationClass: "unclassified",
@@ -348,9 +351,6 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			), nil
 		}
 
-		a.mu.RLock()
-		cfg, exists := a.configs[alias]
-		a.mu.RUnlock()
 		if !exists {
 			logDecision(audit.Entry{
 				OperationClass: "unclassified",
@@ -360,6 +360,15 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(
 				fmt.Sprintf("host %q has been removed from the Aegis registry", alias),
 			), nil
+		}
+
+		if cfg.RequiresReason() && agentReason == "" {
+			logDecision(audit.Entry{
+				OperationClass: "unclassified",
+				Decision:       "FAIL",
+				Reason:         missingReasonMessage,
+			})
+			return mcp.NewToolResultError("AEGIS BLOCKED - " + missingReasonMessage), nil
 		}
 
 		execCfg, _, err := executionConfigForRequest(cfg, req)
@@ -381,9 +390,15 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 			})
 			return mcp.NewToolResultError("AEGIS BLOCKED - " + err.Error()), nil
 		}
+		commandText = parsed.Normalized
 
 		operationClass := audit.OperationClass(parsed.Executable)
 		validation := a.ruleEngine.Validate(execCfg.RuleProfile, parsed)
+		if !validation.Passed && !validation.ExecutableWhitelisted {
+			// The executable text of a refused command is recorded only when
+			// the profile's allowlist accepted it as a program name.
+			operationClass = "unclassified"
+		}
 		logEntry := audit.Entry{
 			OperationClass: operationClass,
 			Decision:       "PASS",
@@ -535,7 +550,7 @@ func formatOutput(r *sshexec.Result) string {
 		sb.WriteString(r.Stderr)
 	}
 	if r.ExitCode != 0 {
-		sb.WriteString(fmt.Sprintf("\n[exit code: %d]", r.ExitCode))
+		fmt.Fprintf(&sb, "\n[exit code: %d]", r.ExitCode)
 	}
 	if r.StdoutTruncated {
 		sb.WriteString("\n[stdout truncated at the configured output limit]")

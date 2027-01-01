@@ -176,14 +176,17 @@ A dynamic profile uses the same rule and SSH execution engine, but the MCP tool 
 }
 ```
 
-That profile creates `aegis_ssh_linux-dynamic` with two required arguments:
+That profile creates `aegis_ssh_linux-dynamic` with three required arguments by default:
 
 ```json
 {
   "host": "192.168.1.42",
-  "command": "uptime"
+  "command": "uptime",
+  "reason": "Check whether the host is up, because the service alert fired"
 }
 ```
+
+The `reason` argument is explained under [Optional host settings](#optional-host-settings); a host config with `"require_reason": false` makes it optional.
 
 ### Rules decide what can run
 
@@ -213,6 +216,9 @@ Starter profiles include:
 - `network-diagnostics`
 - `logs-readonly`
 - `package-readonly`
+- `linux-firewall-readonly`
+- `panos-readonly`
+- `opnsense-readonly`
 
 ### Validation happens before SSH
 
@@ -259,6 +265,9 @@ Host configs can also include:
 - `fake_response`: custom response used when `stealth_mode` is enabled
 - `redaction_enabled`: masks matching output before results are returned
 - `redaction_patterns`: regex patterns used for output redaction
+- `require_reason`: optional; true by default, so every call must include a one-sentence `reason` argument that is written to the audit log
+
+The `reason` argument must not hold secrets; the gateway logs it as untrusted text and applies the host's `redaction_patterns` when redaction is enabled. Existing installations whose clients send fixed calls without a reason can set `"require_reason": false` on that host config after upgrading; the argument then becomes optional.
 
 `host_key_fingerprint` is required for fixed-host configs, and `pinned_hosts` is required for dynamic profiles; both are covered above.
 

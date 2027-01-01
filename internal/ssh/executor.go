@@ -17,11 +17,12 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/redact"
 
 	gossh "golang.org/x/crypto/ssh"
 )
@@ -62,7 +63,7 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 		return nil, fmt.Errorf("build SSH config: %w", err)
 	}
 
-	addr := fmt.Sprintf("%s:%d", cfg.HostIP, cfg.SSHPort)
+	addr := net.JoinHostPort(config.NormalizeHost(cfg.HostIP), strconv.Itoa(cfg.SSHPort))
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = config.DefaultTimeoutSeconds * time.Second
@@ -141,7 +142,9 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 		_ = client.Close()
 		_ = session.Close()
 		select {
-		case <-waitCh:
+		case err := <-waitCh:
+			// The wait result after teardown is intentionally discarded.
+			_ = err
 		case <-time.After(2 * time.Second):
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -168,10 +171,10 @@ func ExecuteContext(ctx context.Context, cfg *config.HostConfig, command string)
 
 	// ── Output redaction ────────────────────────────────────────────────────
 	if cfg.RedactionEnabled && len(cfg.RedactionPatterns) > 0 {
-		if stdout, err = applyRedaction(stdout, cfg.RedactionPatterns); err != nil {
+		if stdout, err = redact.Apply(stdout, cfg.RedactionPatterns); err != nil {
 			return nil, fmt.Errorf("apply output redaction to stdout: %w", err)
 		}
-		if stderr, err = applyRedaction(stderr, cfg.RedactionPatterns); err != nil {
+		if stderr, err = redact.Apply(stderr, cfg.RedactionPatterns); err != nil {
 			return nil, fmt.Errorf("apply output redaction to stderr: %w", err)
 		}
 	}
@@ -315,20 +318,4 @@ func buildHostKeyCallback(fingerprint string) (gossh.HostKeyCallback, error) {
 		}
 		return nil
 	}, nil
-}
-
-// applyRedaction applies each pattern as a regex substitution, replacing any
-// match with "[REDACTED]".  A pattern that does not compile returns an error so
-// output is never returned without the requested redaction.
-func applyRedaction(text string, patterns []string) (string, error) {
-	result := text
-
-	for _, raw := range patterns {
-		re, err := regexp.Compile(raw)
-		if err != nil {
-			return "", fmt.Errorf("invalid redaction pattern %q: %w", raw, err)
-		}
-		result = re.ReplaceAllString(result, "[REDACTED]")
-	}
-	return result, nil
 }

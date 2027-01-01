@@ -28,6 +28,17 @@ jobs:
         with:
           go-version-file: ./go.mod
           cache-dependency-path: ./go.sum
+      - name: Check Go formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf 'gofmt is required for:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+      - name: Lint the Go module
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          "$(go env GOPATH)/bin/golangci-lint" run ./...
       - name: ShellCheck the install script
         run: shellcheck install.sh
       - name: Vet and test the Go module
@@ -35,6 +46,10 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 ./...
+      - name: Check for known vulnerabilities
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Run the installer self-test
         run: python3 tests/install_script_test.py
       - name: Check the compose file accepts a digest-pinned image
@@ -44,13 +59,17 @@ jobs:
           rendered="$(AEGIS_IMAGE="ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}" docker compose config)"
           printf '%s\n' "$rendered" | grep -F "image: ghcr.io/nextgridit-team/aegis-ssh-mcp@${digest}"
       - name: Build the runtime image
-        run: docker build --tag mcp-check .
+        run: docker build --build-arg "AEGIS_VERSION=sha-${GITHUB_SHA}" --tag mcp-check .
       - name: Install with the script and a throwaway SSH server
+        env:
+          AEGIS_E2E_FILE_REF: ${{ github.sha }}
         run: python3 tests/install_script_e2e.py
       - name: Check the packaged MCP protocol over stdio
+        env:
+          AEGIS_VERSION: sha-${{ github.sha }}
         run: |
           python3 - <<'PYTHON'
-          import json, subprocess
+          import json, os, subprocess
           request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                      "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                                 "clientInfo": {"name": "ci", "version": "1"}}}
@@ -59,6 +78,10 @@ jobs:
                                  check=True, timeout=30)
           messages = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
           assert any(m.get("id") == 1 and m.get("result", {}).get("serverInfo") for m in messages), messages
+          version = os.environ["AEGIS_VERSION"]
+          info = next(m["result"]["serverInfo"] for m in messages if m.get("id") == 1)
+          assert info.get("version") == version, (info, version)
+          assert version in reply.stderr, reply.stderr
           PYTHON
 
   publish:
@@ -98,6 +121,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            AEGIS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('sha-{0}', github.sha) }}
       - name: Verify the registry serves this commit
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}

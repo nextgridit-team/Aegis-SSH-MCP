@@ -3,8 +3,10 @@
 
 Runs the one-line installer with an explicit first host, points it at a
 throwaway SSH server container, and calls the running gateway over MCP SSE with
-one allowed command and one refused command. It removes every container, image
-and folder it creates.
+one allowed command and one refused command. The installer downloads
+docker-compose.yml and the rule profiles from the commit under test, so those
+files match this checkout. It removes every container, image and folder it
+creates.
 """
 import http.client
 import json
@@ -180,13 +182,13 @@ class MCPClient:
             raise AssertionError(f"initialize failed: {init}")
         self.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
-    def call_tool(self, request_id, tool, command):
+    def call_tool(self, request_id, tool, command, reason):
         self.post(
             {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "method": "tools/call",
-                "params": {"name": tool, "arguments": {"command": command}},
+                "params": {"name": tool, "arguments": {"command": command, "reason": reason}},
             }
         )
         return self.next_message(request_id)
@@ -262,6 +264,37 @@ def check_modes(install_dir):
             raise AssertionError(f"{path} has mode {actual:o}, expected {mode:o}")
 
 
+def file_ref():
+    """Return the commit under test whose files the installer must download.
+
+    GitHub Actions sets GITHUB_SHA to the commit being verified: the pull
+    request merge commit, the merge group head or the pushed commit. A local
+    run can set AEGIS_E2E_FILE_REF to a pushed branch, tag or commit; without
+    either the installer downloads the files from main.
+    """
+    for name in ("AEGIS_E2E_FILE_REF", "GITHUB_SHA"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None
+
+
+def check_installed_rules(install_dir):
+    """The downloaded rule profiles must be the ones in this checkout."""
+    source = ROOT / "rules"
+    installed = install_dir / "rules"
+    expected = sorted(path.name for path in source.glob("*.json"))
+    actual = sorted(path.name for path in installed.iterdir())
+    if actual != expected:
+        raise AssertionError(f"installed rule profiles {actual} do not match the checkout's {expected}")
+    for name in expected:
+        if (installed / name).read_bytes() != (source / name).read_bytes():
+            raise AssertionError(
+                f"installed rule profile rules/{name} differs from the checkout; the installer "
+                "downloads the files of the commit under test, so run this test on a clean checkout"
+            )
+
+
 def main():
     if not Path("/bin/sh").exists():
         raise AssertionError("/bin/sh is missing")
@@ -301,31 +334,37 @@ def main():
         ).stdout.split()[1]
 
         sshd_image = build_sshd_image(temp, host_key)
-        log("running install.sh with an explicit first host")
+        install_args = [
+            "/bin/sh",
+            str(SCRIPT),
+            "--dir",
+            str(install_dir),
+            "--port",
+            str(gateway_port),
+            "--host-name",
+            "e2e-host",
+            "--host",
+            sshd_host,
+            "--ssh-port",
+            "22",
+            "--ssh-user",
+            "ops",
+            "--profile",
+            "readonly-safe",
+            "--fingerprint",
+            fingerprint,
+        ]
+        ref = file_ref()
+        if ref:
+            install_args += ["--file-ref", ref]
+            log(f"running install.sh with an explicit first host, files from {ref}")
+        else:
+            log("running install.sh with an explicit first host, files from main")
         env = os.environ.copy()
         env["HOME"] = str(home)
         env["TMPDIR"] = str(tmp)
         result = subprocess.run(
-            [
-                "/bin/sh",
-                str(SCRIPT),
-                "--dir",
-                str(install_dir),
-                "--port",
-                str(gateway_port),
-                "--host-name",
-                "e2e-host",
-                "--host",
-                sshd_host,
-                "--ssh-port",
-                "22",
-                "--ssh-user",
-                "ops",
-                "--profile",
-                "readonly-safe",
-                "--fingerprint",
-                fingerprint,
-            ],
+            install_args,
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -341,6 +380,8 @@ def main():
         if CONTAINER_NAME not in docker("ps", "--format", "{{.Names}}").splitlines():
             raise AssertionError("the gateway container is not running after install.sh")
         check_modes(install_dir)
+        if ref:
+            check_installed_rules(install_dir)
         network = docker(
             "inspect",
             CONTAINER_NAME,
@@ -385,11 +426,21 @@ def main():
         client = MCPClient(gateway_port, "e2e-host", token)
         try:
             client.initialize()
-            allowed = client.call_tool(2, "aegis_ssh_e2e-host", "whoami")
+            allowed = client.call_tool(
+                2,
+                "aegis_ssh_e2e-host",
+                "whoami",
+                "Check which user the gateway connects as",
+            )
             allowed_text, allowed_error, allowed_raw = result_text(allowed)
             if allowed_error or "ops" not in allowed_text:
                 raise AssertionError(f"allowed command failed: {allowed_raw}")
-            refused = client.call_tool(3, "aegis_ssh_e2e-host", "echo should-not-run")
+            refused = client.call_tool(
+                3,
+                "aegis_ssh_e2e-host",
+                "echo should-not-run",
+                "Confirm the gateway refuses a command outside the profile",
+            )
             refused_text, refused_error, refused_raw = result_text(refused)
             if not refused_error and "AEGIS BLOCKED" not in refused_text:
                 raise AssertionError(f"refused command was not refused: {refused_raw}")

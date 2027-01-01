@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"aegis-ssh-mcp/internal/strictjson"
 )
 
 // AuthMethod is the SSH credential strategy for a host.
@@ -62,6 +65,15 @@ type HostConfig struct {
 	Password   string     `json:"password"`
 
 	RuleProfile string `json:"rule_profile"`
+
+	// RequireReason makes the tool's reason argument mandatory.  It defaults
+	// to true when omitted, keeping the audit trail complete for existing
+	// installations until they explicitly opt out for fixed-call clients.
+	RequireReason *bool `json:"require_reason,omitempty"`
+
+	// LogCommands adds the command text to each audit record for this host.
+	// It is off by default because command arguments can contain secrets.
+	LogCommands bool `json:"log_commands,omitempty"`
 
 	TimeoutSeconds int `json:"timeout_seconds"`
 
@@ -137,10 +149,23 @@ func ValidateFingerprint(fp string) error {
 	return nil
 }
 
-// normalizeHost lowercases a hostname and trims surrounding space so pinned
-// lookups are insensitive to formatting but never prefix-match.
-func normalizeHost(host string) string {
-	return strings.ToLower(strings.TrimSpace(host))
+// NormalizeHost canonicalizes a configured or requested hostname or IP
+// address for comparison, lookup and dialing: it trims surrounding space,
+// removes brackets around an IPv6 literal, canonicalizes an IP address to its
+// standard textual form and lowercases a hostname.  Different spellings of
+// the same IPv6 address therefore resolve to the same pinned host entry.
+func NormalizeHost(host string) string {
+	value := strings.TrimSpace(host)
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		inner := value[1 : len(value)-1]
+		if addr, err := netip.ParseAddr(inner); err == nil && addr.Is6() {
+			return addr.String()
+		}
+	}
+	if addr, err := netip.ParseAddr(value); err == nil {
+		return addr.String()
+	}
+	return strings.ToLower(value)
 }
 
 // FingerprintFor returns the pinned SHA256 fingerprint for host, or an error
@@ -149,13 +174,19 @@ func (h *HostConfig) FingerprintFor(host string) (string, error) {
 	if fp := strings.TrimSpace(h.HostKeyFingerprint); fp != "" {
 		return fp, nil
 	}
-	if fp, ok := h.PinnedHosts[normalizeHost(host)]; ok {
+	if fp, ok := h.PinnedHosts[NormalizeHost(host)]; ok {
 		return fp, nil
 	}
 	return "", fmt.Errorf(
 		"host %q has no pinned host key (add it to pinned_hosts); refusing to connect",
 		host,
 	)
+}
+
+// RequiresReason reports whether every tool call for this host must carry a
+// non-empty reason.  An unset setting defaults to true.
+func (h *HostConfig) RequiresReason() bool {
+	return h.RequireReason == nil || *h.RequireReason
 }
 
 // Validate normalizes defaults and returns an error if any required field is absent.
@@ -183,6 +214,9 @@ func (h *HostConfig) Validate() error {
 	if h.ConfigType == ConfigTypeHost && strings.TrimSpace(h.HostIP) == "" {
 		return fmt.Errorf("host_ip is required")
 	}
+	if h.ConfigType == ConfigTypeHost {
+		h.HostIP = NormalizeHost(h.HostIP)
+	}
 	if strings.TrimSpace(h.SSHUser) == "" {
 		return fmt.Errorf("ssh_user is required")
 	}
@@ -202,6 +236,12 @@ func (h *HostConfig) Validate() error {
 	}
 	if strings.TrimSpace(h.RuleProfile) == "" {
 		return fmt.Errorf("rule_profile is required")
+	}
+	if h.RedactionEnabled && len(h.RedactionPatterns) == 0 {
+		return &LoadError{
+			Reason: "redaction_enabled requires at least one pattern in redaction_patterns; " +
+				"set redaction_enabled to false to turn redaction off",
+		}
 	}
 	if err := validateRedactionPatterns(h.RedactionPatterns); err != nil {
 		return err
@@ -270,14 +310,20 @@ func (h *HostConfig) validateHostIdentity() error {
 
 		normalized := make(map[string]string, len(h.PinnedHosts))
 		for host, fingerprint := range h.PinnedHosts {
-			key := normalizeHost(host)
+			key := NormalizeHost(host)
 			if key == "" {
 				return fmt.Errorf("pinned_hosts contains an empty host name")
 			}
 			if err := ValidateFingerprint(fingerprint); err != nil {
 				return fmt.Errorf("pinned_hosts[%q]: %w", host, err)
 			}
-			normalized[key] = strings.TrimSpace(fingerprint)
+			value := strings.TrimSpace(fingerprint)
+			if existing, exists := normalized[key]; exists && existing != value {
+				return fmt.Errorf(
+					"pinned_hosts contains conflicting fingerprints for host %q", key,
+				)
+			}
+			normalized[key] = value
 		}
 		h.PinnedHosts = normalized
 		return nil
@@ -320,6 +366,9 @@ func LoadHostConfig(path string) (*HostConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if err := strictjson.RejectDuplicateKeys(data); err != nil {
+		return nil, &LoadError{Reason: fmt.Sprintf("parsing %s: %v", path, err)}
 	}
 
 	var cfg HostConfig
