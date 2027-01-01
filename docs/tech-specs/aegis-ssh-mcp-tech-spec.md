@@ -55,7 +55,8 @@ the tool definition, so a changed `require_reason` value shows in `tools/list`.
 The check tool takes the same arguments and applies the same reason rule.
 
 The check tool and the command tool share one ordered check chain, so the
-parser, the rule profile and the caller authorization are the same code in both.
+parser, the rule profile, the command limits and the caller authorization are
+the same code in both.
 A check answers `AEGIS ALLOWED - ...` or the same `AEGIS BLOCKED - <reason>`
 refusal a real call gives, never listing the profile's patterns. It never opens
 an SSH connection, resolves a name or runs a command; a dynamic profile also
@@ -219,18 +220,24 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- fuzz_test.go
 |   |   `-- shellwords_test.go
 |   |-- config
+|   |   |-- limits_test.go
 |   |   |-- loader.go
 |   |   |-- loader_test.go
 |   |   |-- require_reason_test.go
 |   |   `-- strict_config_test.go
+|   |-- limit
+|   |   |-- guard.go
+|   |   `-- guard_test.go
 |   |-- mcp
 |   |   |-- access.go
 |   |   |-- access_test.go
 |   |   |-- audit_refusals.go
 |   |   |-- audit_refusals_test.go
 |   |   |-- audit_reason_test.go
+|   |   |-- check_tool_limits_test.go
 |   |   |-- check_tool_test.go
 |   |   |-- isolation_test.go
+|   |   |-- limits_test.go
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
 |   |   |-- operation_class_test.go
@@ -254,6 +261,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- tool_call_command.go
 |   |   |-- tool_call_execute.go
 |   |   |-- tool_call_handler_test.go
+|   |   |-- tool_call_limits.go
 |   |   |-- tool_registry.go
 |   |   `-- tool_registry_test.go
 |   |-- redact
@@ -409,6 +417,7 @@ Responsibilities:
 - default `log_commands` to false and allow an explicit true
 - default `send_request_id` to false and allow an explicit true
 - apply default `command_timeout_seconds=30`
+- apply default `max_commands_per_minute=30` and `max_concurrent_commands=4`, and refuse negative values
 - normalize and deduplicate `api_keys`
 - scan the `configs/` directory
 - reject duplicate aliases
@@ -419,6 +428,17 @@ Important behavior:
 - a config file with an unknown or misspelled field, a repeated field name, invalid JSON, trailing content, an invalid regex in `redaction_patterns`, or `redaction_enabled` without patterns fails the whole config scan, so a failed reload keeps the previous configuration active
 - a config whose managed-host identity is missing or malformed fails the whole scan, because an unverified host must never be served even silently
 - duplicate aliases fail the full scan because tool identity collisions are unsafe
+
+### `internal/limit`
+
+Responsibilities:
+
+- keep one command limit state per gateway process, keyed by host alias and caller label
+- count the attempts for a host and caller in a rolling minute
+- count the commands running at the same time for a host and caller, with a ticket that is released when the command ends
+- refuse an attempt over a limit at once with the limit name and the wait, never queueing it
+- drop idle state when the rolling minute has passed, so only authorized hosts and callers hold state
+- survive a configuration reload: the server keeps the guard, and only the limits passed with each request change
 
 ### `internal/rules`
 
@@ -531,14 +551,17 @@ Key files:
   - attach the call's correlation ID to every host tool answer in
     `structuredContent`, plus one short text line for clients on a protocol
     version before `2025-06-18`
-- `tool_call_checks.go`
-  - caller, host, reason and target checks before parsing
 - `tool_call_check.go`
   - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
+- `tool_call_checks.go`
+  - caller, host, reason and target checks before parsing
 - `tool_call_command.go`
   - command parsing, rule validation and the validated command type
 - `tool_call_execute.go`
   - execution of the validated command and its answer, carrying the call's correlation ID to the SSH layer for the optional `AEGIS_REQ` env request
+- `tool_call_limits.go`
+  - per-minute and concurrent command limits per host and caller key
+  - refusal text naming the limit and the wait, and release of the running place
 - `tool_annotations.go`
   - explicit MCP risk annotations for the status, host command and check tools
 - `sse.go`
@@ -568,6 +591,8 @@ Host config schema:
   "timeout_seconds": 30,
   "command_timeout_seconds": 30,
   "max_output_bytes": 65536,
+  "max_commands_per_minute": 30,
+  "max_concurrent_commands": 4,
   "stealth_mode": false,
   "fake_response": "",
   "redaction_enabled": false,
@@ -601,6 +626,8 @@ Dynamic profile schema:
   "redaction_enabled": false,
   "redaction_patterns": [],
   "max_output_bytes": 65536,
+  "max_commands_per_minute": 30,
+  "max_concurrent_commands": 4,
   "pinned_hosts": {
     "192.168.1.42": "SHA256:replace-this-with-the-real-host-key"
   },
@@ -624,6 +651,9 @@ Notes:
 - `send_request_id` defaults to false; setting it true offers the call's `correlation_id` to the server as the `AEGIS_REQ` environment variable through the SSH env request before the command starts, never changing the command text; the server must allow it with `AcceptEnv AEGIS_REQ`, the request is bounded by `timeout_seconds` and caller cancellation, and the PASS record of an executed command adds `request_id_delivery` (`accepted` or `refused`); it takes effect on reload
 - `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
+- `max_commands_per_minute` (default `30`) bounds the attempts one caller key may send for the host in a rolling minute, refused commands included; `max_concurrent_commands` (default `4`) bounds the commands one caller key may run for the host at the same time; negative values are refused
+- the command limits are counted per host alias and caller key, keep their state across a config reload, refuse an attempt over a limit at once with the limit name and the wait, and create no state for an unauthorized caller or an unknown host; a dynamic profile counts per profile and caller key, not per target host
+- a running command returns its place on every exit path: an answer, an execution error, a cancellation and `command_timeout_seconds`
 - `api_keys` are normalized with trimming and de-duplication
 - `api_keys` are optional for stdio mode
 - `api_keys` are effectively required for HTTPS SSE access because SSE startup requires at least one configured token somewhere in the config set
@@ -763,6 +793,7 @@ Important implementation detail:
 - HTTPS SSE requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
+- each host config bounds commands per caller key: `max_commands_per_minute` (default 30) counts attempts in a rolling minute and refused commands count, and `max_concurrent_commands` (default 4) counts running commands; an attempt over a limit is refused at once with the limit name and the wait, which the audit record repeats, and the limit state is created only after the caller and host checks so unknown tokens and removed hosts cannot grow it
 - TLS is required for the recommended SSE deployment model
 
 ## Validation Performed In This Session

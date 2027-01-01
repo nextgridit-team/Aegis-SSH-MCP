@@ -387,6 +387,16 @@ remove bind-mounted configs, keys or rules.
   environment variable; the server must allow it with `AcceptEnv AEGIS_REQ`).
   Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
+- **Command limits on update**: the gateway now bounds commands per host and
+  caller key. `max_commands_per_minute` (default 30) and
+  `max_concurrent_commands` (default 4) are new optional fields, so an existing
+  host file loads unchanged and takes the defaults. What changes on update is
+  that a caller sending more than 30 commands a minute, or running more than 4
+  commands at the same time, for one host is refused until the minute window or
+  the running command frees. The refusal names the limit and the wait, and is
+  recorded in the audit log. Raise the two settings in that host's file for
+  automation that legitimately sends more; the change applies on reload without
+  a restart.
 - **MCP tool answers**: every host tool answer now carries
   `structuredContent.correlation_id` with the audit record's
   `correlation_id`, and a client on a protocol version before `2025-06-18`

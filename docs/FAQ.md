@@ -51,10 +51,13 @@ opens no SSH connection, resolves no host name and runs nothing. The answer is
 `AEGIS ALLOWED - ...` when the command would be allowed, or the same refusal a
 real call gives; it never lists the patterns of the rule profile.
 
-The check is recorded in the audit log with `"check": true`. An allowed check
-is not a permit: the command tool checks the command again in full before it
-runs. On a host with `stealth_mode` enabled the check itself is refused, so it
-reveals nothing that a real call hides. See
+The check is recorded in the audit log with `"check": true`. A check call
+counts toward the host's command limits like a real call: it spends the
+per-minute budget and is subject to the concurrent limit, holding a running
+place only while the check itself runs. An allowed check is not a permit: the
+command tool checks the command again in full before it runs. On a host with
+`stealth_mode` enabled the check itself is refused, so it reveals nothing that
+a real call hides. See
 [docs/security.md](security.md#checking-a-command-without-running-it).
 
 ## Are commands sandboxed?
