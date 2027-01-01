@@ -85,9 +85,10 @@ the audit record of the executed command carries
 carries `"request_id_delivery": "accepted"`. The field is omitted when the
 setting is off. The environment request is part of session setup, bounded by
 `timeout_seconds` and by caller cancellation. The check tool never connects and
-never sends the variable. The variable proves only that the request came
-through the gateway: a person with access to the server can set `AEGIS_REQ` as
-well, and the value carries neither the caller nor the agent's reason.
+never sends the variable. The variable does not prove the request came through
+the gateway: a person with access to the server can set `AEGIS_REQ` as well,
+and the value carries neither the caller nor the agent's reason. Use it to
+correlate logs, not to authorize.
 
 Primary deployment transport:
 

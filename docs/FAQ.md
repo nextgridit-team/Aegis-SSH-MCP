@@ -131,9 +131,9 @@ call's correlation ID is sent to the server with the SSH session as the
 `AEGIS_REQ` environment variable. The target host must allow it with
 `AcceptEnv AEGIS_REQ` in its `sshd_config`; when the server refuses the
 variable the command still runs and the audit record adds
-`request_id_delivery` (`accepted` or `refused`). The variable proves only that
-the request passed through the gateway: a person with access to the server can
-set `AEGIS_REQ` as well. See
+`request_id_delivery` (`accepted` or `refused`). The variable does not prove
+the request came through Aegis: a person with access to the server can set
+`AEGIS_REQ` as well. Use it to correlate logs, not to authorize. See
 [docs/config.md](config.md#send_request_id).
 
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
