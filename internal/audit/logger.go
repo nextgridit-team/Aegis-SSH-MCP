@@ -5,9 +5,11 @@
 // The record is deliberately minimal.  It identifies who asked (a stable
 // actor label derived from the caller credential), which configured host was
 // addressed, the operation class, the decision, how long it took and a
-// per-request correlation ID.  Command arguments and command output are never
-// stored: they can contain credentials, private data or response content that
-// must not end up in a log aggregator.
+// per-request correlation ID.  Command arguments and command output are not
+// stored by default: they can contain credentials, private data or response
+// content that must not end up in a log aggregator.  A host config can opt in
+// to the cleaned command text with log_commands; command output is still never
+// stored.
 package audit
 
 import (
@@ -49,6 +51,14 @@ type Entry struct {
 	// sent.  It is untrusted text sanitized to one line of at most 300
 	// characters and never influences a decision.
 	AgentReason string `json:"agent_reason,omitempty"`
+	// Command is the command text for this attempt when the host enables
+	// log_commands.  It holds the normalized text that was checked or sent
+	// when the command parsed, and the cleaned received text otherwise.  It
+	// is omitted while log_commands is off.
+	Command string `json:"command,omitempty"`
+	// TargetHost is the caller-requested target host of a dynamic profile
+	// while log_commands is on.  It is never set for a fixed host config.
+	TargetHost string `json:"target_host,omitempty"`
 	// ExitCode is the remote command exit status for executed commands.
 	ExitCode   int   `json:"exit_code,omitempty"`
 	DurationMs int64 `json:"duration_ms"`

@@ -18,6 +18,7 @@ Each host config tells Aegis:
 - which SSH credential method to use
 - which rule profile to enforce
 - whether every tool call must explain why a command is sent
+- whether the full command text is recorded in the audit log
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
 - whether returned output should be redacted
@@ -332,6 +333,50 @@ Example:
 
 Set this for existing installations whose clients send fixed calls that cannot add the `reason` argument. The argument becomes optional in the tool schema and calls without it proceed. A changed value takes effect after the config reload and updates the tool schema.
 
+### `log_commands`
+
+Optional.
+
+Default:
+
+```json
+false
+```
+
+When true, each audit record for this host adds a `command` field. The setting is off by default, and the audit log stays exactly as it is without it: command arguments and command output are not stored.
+
+Behavior:
+
+- for an allowed command, `command` holds the normalized text that was sent to the host
+- for a refused command that could be parsed, `command` holds the normalized text that was checked
+- for a command that could not be parsed, and for a request refused before parsing (for example an unauthorized token or a missing required reason), `command` holds the received text after the cleaning described below
+- the field is recorded for allowed, refused, failed and cancelled commands alike; command output is still never logged
+- a dynamic profile also adds `target_host` with the requested target host while the setting is on; a fixed host config never adds `target_host` because `configured_host` already names it
+- when `redaction_enabled` is true and `redaction_patterns` is non-empty, those patterns run over the complete command text before it is cleaned or shortened, so a cut cannot leave part of a secret behind; a redaction failure omits the field instead of recording the text unredacted
+- with `log_commands` on and redaction off or without patterns, the gateway prints a warning at start and after each config reload that secrets in command arguments will be logged
+- the value is written as a JSON string value, has line breaks, control characters and other non-printable characters (including Unicode format characters) collapsed to spaces so it stays on one line, and is capped at 2,000 characters including a ` ...[truncated]` marker when shortened
+- refusal messages and all other audit fields still never repeat command arguments
+
+Risk: with `log_commands` on, anything the agent puts in a command argument can be copied into the audit log, including passwords, tokens or other secrets. Enable redaction with patterns that cover the secrets your commands can carry. A recommended starting set is:
+
+```json
+"log_commands": true,
+"redaction_enabled": true,
+"redaction_patterns": [
+  "(?i)(password|passwd|passphrase|secret|token|api[_-]?key)[=:][[:space:]]*[^[:space:]]+",
+  "(?i)bearer[[:space:]]+[^[:space:]]+",
+  "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+]
+```
+
+Review the patterns against the commands your hosts allow; redaction is a safety net, not a guarantee that every secret is masked. A changed `log_commands` value takes effect after the config reload without a restart.
+
+Example:
+
+```json
+"log_commands": true
+```
+
 ### `timeout_seconds`
 
 Optional.
@@ -483,6 +528,7 @@ Example:
 Important behavior:
 
 - patterns only apply when `redaction_enabled` is `true`
+- the same patterns apply to the logged `agent_reason`, and to the optional `command` and `target_host` fields when `log_commands` is on, before that text is cleaned or shortened
 - every pattern is compiled when the config loads; an invalid regex pattern rejects the config instead of being skipped
 - broad patterns can hide more output than you expect
 
