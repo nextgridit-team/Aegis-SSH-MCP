@@ -39,6 +39,8 @@ In `logs-readonly`, the `find` form accepts a path under `/var/log`, a `-maxdept
 
 In `readonly-safe`, `env` and `printenv` are accepted only on their own, with no arguments; a request that passes arguments or names to either is refused.
 
+In the bundled Linux, Proxmox, systemd and log profiles, log queries accept only the selectors and output options listed in the profile, and directory listings accept short flags and paths under `/var/log`. The hardware inventory entry in `readonly-safe` accepts only its listed query options, and the Kubernetes read verbs refuse manifest selection options. A request outside those forms is refused; a host that used a different form should restrict the request to the listed options and paths.
+
 ## Docker Profiles and Host Privilege
 
 Docker socket access is root-equivalent: a member of the `docker` group can start a privileged container, mount any host directory into a container, and so read or change anything on the host. Treat any SSH account in the `docker` group, and any Aegis token allowed to run `docker` on that host, as full root on that host. Use the Docker profiles only on a dedicated host or virtual machine where that level of access is intended.
@@ -86,7 +88,7 @@ A rule file looks like this:
     "^(|/etc/hostname)$"
   ],
   "whitelist_regex": [
-    "^ls(\\s|$)",
+    "^ls( -l)?$",
     "^cat\\s+/etc/hostname$"
   ],
   "executable_blacklist_regex": [
@@ -336,6 +338,10 @@ Better:
   "^docker\\s+(ps|images|inspect|logs)(\\s|$)"
 ]
 ```
+
+### Leaving an allow pattern open at the end
+
+An allow pattern with an open tail or without an end anchor accepts operands you did not name. Anchor the pattern at both ends and list the options and path forms the command may use, as the bundled profiles do for log queries, directory listings and inventory queries.
 
 ### Forgetting that regexes are exact patterns
 
