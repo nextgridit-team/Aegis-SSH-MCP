@@ -240,6 +240,25 @@ done
 exit 0
 """
 
+COSIGN_STUB = r"""
+if [ -n "${STUB_LOG:-}" ]; then printf 'cosign %s\n' "$*" >> "$STUB_LOG"; fi
+if [ -n "${STUB_ENV_LOG:-}" ]; then env >> "$STUB_ENV_LOG"; fi
+case "${1:-}" in
+  verify)
+    if [ "${STUB_COSIGN_MODE:-ok}" = "fail" ]; then
+      echo "Error: no matching signatures" >&2
+      exit 1
+    fi
+    echo "Verified OK"
+    exit 0
+    ;;
+  *)
+    echo "Verified OK"
+    exit 0
+    ;;
+esac
+"""
+
 LSOF_STUB = r"""
 if [ -n "${STUB_LOG:-}" ]; then printf 'lsof %s\n' "$*" >> "$STUB_LOG"; fi
 exit 1
@@ -330,6 +349,7 @@ class InstallScriptTests(unittest.TestCase):
             ("uname", UNAME_STUB),
             ("sleep", SLEEP_STUB.replace("@SLEEP@", find_real("sleep"))),
             ("ssh-keyscan", SSH_KEYSCAN_STUB),
+            ("cosign", COSIGN_STUB),
         )
         for name, body in stubs:
             if name in omit:
@@ -1152,6 +1172,97 @@ class InstallScriptTests(unittest.TestCase):
         result = self.run_piped(truncated)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(target.exists())
+
+    def test_image_signature_is_checked_with_the_exact_workflow_identity(self):
+        target = self.root / "install-signature"
+        result = self.run_script(*self.host_args(target))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = (
+            "cosign verify --certificate-identity "
+            "https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/heads/main "
+            "--certificate-oidc-issuer https://token.actions.githubusercontent.com "
+            f"{IMAGE_NAME}:latest"
+        )
+        self.assertIn(expected, self.log_text())
+        self.assertIn(
+            f"Verified the image signature of {IMAGE_NAME}:latest from "
+            "https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/heads/main",
+            result.stderr,
+        )
+
+    def test_image_signature_identity_follows_the_image_tag(self):
+        tag_target = self.root / "install-signature-tag"
+        tag = self.run_script("--version", "v1.2.3", *self.host_args(tag_target))
+        self.assertEqual(tag.returncode, 0, tag.stdout + tag.stderr)
+        self.assertIn(
+            "cosign verify --certificate-identity "
+            "https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/tags/v1.2.3 "
+            "--certificate-oidc-issuer https://token.actions.githubusercontent.com "
+            f"{IMAGE_NAME}:v1.2.3",
+            self.log_text(),
+        )
+
+        self.log.unlink()
+        sha_target = self.root / "install-signature-sha"
+        commit = "a" * 40
+        sha = self.run_script("--version", f"sha-{commit}", *self.host_args(sha_target))
+        self.assertEqual(sha.returncode, 0, sha.stdout + sha.stderr)
+        self.assertIn(
+            "cosign verify --certificate-identity "
+            "https://github.com/nextgridit-team/Aegis-SSH-MCP/.github/workflows/docker-publish.yml@refs/heads/main "
+            "--certificate-oidc-issuer https://token.actions.githubusercontent.com "
+            f"{IMAGE_NAME}:sha-{commit}",
+            self.log_text(),
+        )
+
+    def test_digest_pin_checks_the_project_workflow_identity(self):
+        target = self.root / "install-signature-digest"
+        first = self.run_script(*self.host_args(target))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        digest = "sha256:" + "a1" * 32
+        pinned = f"{IMAGE_NAME}@{digest}"
+        env_path = target / ".env"
+        lines = [
+            f"AEGIS_IMAGE={pinned}" if line.startswith("AEGIS_IMAGE=") else line
+            for line in env_path.read_text(encoding="utf-8").splitlines()
+        ]
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.log.unlink()
+
+        second = self.run_script("--dir", str(target))
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        regexp = r"^https://github\.com/nextgridit-team/Aegis-SSH-MCP/\.github/workflows/docker-publish\.yml@refs/(heads/main|tags/[^/]+)$"
+        self.assertIn(
+            f"cosign verify --certificate-identity-regexp {regexp} "
+            f"--certificate-oidc-issuer https://token.actions.githubusercontent.com {pinned}",
+            self.log_text(),
+        )
+        self.assertIn("Verified the image signature of", second.stderr)
+
+    def test_installer_says_plainly_when_cosign_is_missing(self):
+        target = self.root / "install-no-cosign"
+        result = self.run_script(*self.host_args(target), omit=("cosign",))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            f"cosign is not installed, so the image signature of {IMAGE_NAME}:latest was not checked",
+            result.stderr,
+        )
+        self.assertIn("was not checked", result.stderr)
+        self.assertNotIn("Verified the image signature", result.stderr)
+        self.assertNotIn("cosign verify", self.log_text())
+
+    def test_failed_image_signature_check_stops_before_start(self):
+        target = self.root / "install-bad-signature"
+        result = self.run_script(
+            *self.host_args(target),
+            extra_env={"STUB_COSIGN_MODE": "fail"},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("The image signature check failed", result.stderr)
+        self.assertIn("Nothing was started", result.stderr)
+        self.assertNotIn("Verified the image signature", result.stderr)
+        self.assertNotIn("docker compose up", self.log_text())
+        self.assertIn("docker compose pull", self.log_text())
 
 
 if __name__ == "__main__":
