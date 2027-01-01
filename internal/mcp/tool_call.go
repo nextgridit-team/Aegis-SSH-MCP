@@ -54,6 +54,7 @@ func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 		defer call.releaseLimitTicket()
 		outcome := call.run()
 		call.record(outcome.entry)
+		attachRequestID(ctx, outcome.result, call.correlationID)
 		return outcome.result, nil
 	}
 }

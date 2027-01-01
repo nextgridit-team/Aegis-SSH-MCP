@@ -104,6 +104,12 @@ collapsed to spaces and a ` ...[truncated]` marker when cut. See
 [docs/config.md](config.md#log_commands) for the setting and a recommended set
 of patterns.
 
+Every answer to a host tool call also carries that call's correlation ID: in
+the MCP answer's `structuredContent.correlation_id`, and as a short
+`[request id: <id>]` line at the end of the text for clients on a protocol
+version before `2025-06-18`. Search the audit log for the value to find the
+record for an answer.
+
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
 
 ## Can agents exfiltrate secrets?
