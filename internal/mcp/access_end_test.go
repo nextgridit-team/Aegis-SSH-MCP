@@ -208,51 +208,93 @@ func TestCallerKeyEndRefusesOnlyThatKey(t *testing.T) {
 }
 
 func TestStealthModeKeepsHidingTheEndedAccessRefusal(t *testing.T) {
-	h := newLimitHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"}, nil)
-	clock := newTestClock()
-	h.server.setClock(clock.now)
-	end := clock.now().Add(time.Hour)
-	endText := end.UTC().Format(time.RFC3339)
-	for _, alias := range []string{"alpha-host", "beta-host"} {
-		updateHostConfigFile(t, h.server.configsDir, alias, func(cfg map[string]any) {
-			cfg["ends_at"] = endText
+	t.Run("new call", func(t *testing.T) {
+		h := newLimitHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"}, nil)
+		clock := newTestClock()
+		h.server.setClock(clock.now)
+		end := clock.now().Add(time.Hour)
+		endText := end.UTC().Format(time.RFC3339)
+		for _, alias := range []string{"alpha-host", "beta-host"} {
+			updateHostConfigFile(t, h.server.configsDir, alias, func(cfg map[string]any) {
+				cfg["ends_at"] = endText
+			})
+		}
+		updateHostConfigFile(t, h.server.configsDir, "beta-host", func(cfg map[string]any) {
+			cfg["stealth_mode"] = true
 		})
-	}
-	updateHostConfigFile(t, h.server.configsDir, "beta-host", func(cfg map[string]any) {
-		cfg["stealth_mode"] = true
-	})
-	resyncConfigs(t, h)
-	clock.set(end)
+		resyncConfigs(t, h)
+		clock.set(end)
 
-	wantReason := "host entry ended at " + endText
+		wantReason := "host entry ended at " + endText
 
-	plainCtx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
-	assertToolError(t, callHostTool(t, h.server.makeToolHandler("alpha-host"), plainCtx, uptimeArgs()), "AEGIS BLOCKED - "+wantReason)
-	assertAuditRecord(t, h.audit, map[string]any{
-		"actor":           audit.ActorID("token-alpha"),
-		"configured_host": "alpha-host",
-		"operation_class": "unclassified",
-		"decision":        "FAIL",
-		"reason":          wantReason,
-		"agent_reason":    "check host availability",
+		plainCtx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+		assertToolError(t, callHostTool(t, h.server.makeToolHandler("alpha-host"), plainCtx, uptimeArgs()), "AEGIS BLOCKED - "+wantReason)
+		assertAuditRecord(t, h.audit, map[string]any{
+			"actor":           audit.ActorID("token-alpha"),
+			"configured_host": "alpha-host",
+			"operation_class": "unclassified",
+			"decision":        "FAIL",
+			"reason":          wantReason,
+			"agent_reason":    "check host availability",
+		})
+
+		stealthCtx := withAccessContext(context.Background(), "token-beta", "beta-host")
+		h.audit.Reset()
+		stealthRes := callHostTool(t, h.server.makeToolHandler("beta-host"), stealthCtx, uptimeArgs())
+		assertToolText(t, stealthRes, "bash: command not found")
+		assertAuditRecord(t, h.audit, map[string]any{
+			"actor":           audit.ActorID("token-beta"),
+			"configured_host": "beta-host",
+			"operation_class": "unclassified",
+			"decision":        "FAIL",
+			"reason":          wantReason,
+			"agent_reason":    "check host availability",
+			"stealth_mode":    true,
+		})
+		if auths, execs := h.beta.counters(); auths != 0 || execs != 0 {
+			t.Fatalf("stealth host was reached after its end: auths=%d execs=%d", auths, execs)
+		}
 	})
 
-	stealthCtx := withAccessContext(context.Background(), "token-beta", "beta-host")
-	h.audit.Reset()
-	stealthRes := callHostTool(t, h.server.makeToolHandler("beta-host"), stealthCtx, uptimeArgs())
-	assertToolText(t, stealthRes, "bash: command not found")
-	assertAuditRecord(t, h.audit, map[string]any{
-		"actor":           audit.ActorID("token-beta"),
-		"configured_host": "beta-host",
-		"operation_class": "unclassified",
-		"decision":        "FAIL",
-		"reason":          wantReason,
-		"agent_reason":    "check host availability",
-		"stealth_mode":    true,
+	// A command that is already running when the end arrives is stopped on
+	// both hosts; the answer compared side by side must name the end only
+	// when stealth_mode is off, while the audit record names it either way.
+	t.Run("running command", func(t *testing.T) {
+		delay := 8 * time.Second
+		for _, stealth := range []bool{false, true} {
+			h := newLimitHarness(t, harnessOptions{alphaOutput: "alpha-up", alphaDelay: delay, betaOutput: "beta-up"}, nil)
+			end := time.Now().Add(1500 * time.Millisecond)
+			endText := end.UTC().Format(time.RFC3339Nano)
+			updateHostConfigFile(t, h.server.configsDir, "alpha-host", func(cfg map[string]any) {
+				cfg["ends_at"] = endText
+				cfg["stealth_mode"] = stealth
+			})
+			resyncConfigs(t, h)
+
+			ctx := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+			results := startHostCall(ctx, h.server.makeToolHandler("alpha-host"))
+			waitForCommandStart(t, h, 1)
+			res := waitForResult(t, results)
+
+			wantReason := "host entry ended at " + endText
+			want := "command stopped: " + wantReason
+			if stealth {
+				want = "bash: command not found"
+			}
+			if res.IsError == stealth || resultText(t, res) != want {
+				t.Fatalf("stealth_mode=%v answer = (isError=%v) %q, want (isError=%v) %q",
+					stealth, res.IsError, resultText(t, res), !stealth, want)
+			}
+			entry := findAuditEntry(t, h.audit, "decision", "CANCELLED")
+			if entry["reason"] != wantReason+"; command stopped" {
+				t.Fatalf("stealth_mode=%v cancelled record reason = %v, want %q", stealth, entry["reason"], wantReason+"; command stopped")
+			}
+			logged, hasField := entry["stealth_mode"].(bool)
+			if logged != stealth || hasField != stealth {
+				t.Fatalf("stealth_mode=%v cancelled record stealth_mode = %v, want %v", stealth, entry["stealth_mode"], stealth)
+			}
+		}
 	})
-	if auths, execs := h.beta.counters(); auths != 0 || execs != 0 {
-		t.Fatalf("stealth host was reached after its end: auths=%d execs=%d", auths, execs)
-	}
 }
 
 func TestEndedAccessRefusesTheCheckToolWithoutAClockChange(t *testing.T) {

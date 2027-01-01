@@ -607,7 +607,9 @@ Example:
 
 Important behavior:
 
-- this only affects validation failures
+- this only affects refusals the gateway decides itself: a command blocked by
+  the rule engine, a call refused because the host entry or the caller key has
+  ended, and a command stopped at that end
 - it does not hide real SSH connection or execution errors
 - audit logs still record the blocked event
 - a command check for this host is refused itself, without inspecting the command, so a check cannot reveal whether a command would be allowed
@@ -629,7 +631,8 @@ Example:
 This is only used when:
 
 - `stealth_mode` is `true`
-- a command is blocked by the rule engine
+- a command is blocked by the rule engine, or the host entry or the caller key
+  has ended
 
 ### `redaction_enabled`
 
@@ -835,7 +838,10 @@ Behavior:
   its `command_timeout_seconds` limit: the connection is closed and the call
   answers `command stopped: <reason>`. Its audit record has decision
   `CANCELLED` and the reason `<reason>; command stopped`. A caller
-  cancellation keeps its own `CANCELLED` record
+  cancellation keeps its own `CANCELLED` record. On a host with `stealth_mode`
+  on, that answer is the fake response instead, so the stop hides the end like
+  a blocked command does, and the audit record still names the real reason and
+  carries `stealth_mode: true`
 - the gateway writes a warning audit record when an end is at most 24 hours
   away: `operation_class` `access_end_warning`, `decision` `SYSTEM`, actor
   `aegis-system`, `configured_host` set to the host alias, and a reason naming

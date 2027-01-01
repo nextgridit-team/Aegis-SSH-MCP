@@ -21,11 +21,12 @@ func (call *toolCall) executeCommand(cmd validatedCommand) callOutcome {
 	if err != nil {
 		if reason, stopped := call.stoppedAtAccessEnd(); stopped {
 			return callOutcome{
-				result: mcp.NewToolResultError("command stopped: " + reason),
+				result: stoppedCommandAnswer(call.execCfg, reason),
 				entry: audit.Entry{
 					OperationClass: call.operationClass,
 					Decision:       "CANCELLED",
 					Reason:         reason + "; command stopped",
+					StealthMode:    call.execCfg.StealthMode,
 				},
 			}
 		}

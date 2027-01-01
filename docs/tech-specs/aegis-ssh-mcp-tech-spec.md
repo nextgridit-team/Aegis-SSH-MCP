@@ -800,7 +800,7 @@ Notes:
 - without `ends_at` a host entry or key has no end and existing config files load unchanged
 - an end is inclusive and compared with the gateway clock on every HTTP request and every tool call, so it takes effect without a restart or a reload; a clock set back before the end allows access again
 - after the end an HTTP request is refused with `401` and the text `host entry ended at <time>` or `caller key ended at <time>`, a tool call is refused with the same reason (or the stealth fake response when `stealth_mode` is on), and the audit record names the reason; the token value is never written
-- a command running when the end arrives is stopped like at its time limit, with decision `CANCELLED` and reason `<reason>; command stopped`
+- a command running when the end arrives is stopped like at its time limit, with decision `CANCELLED` and reason `<reason>; command stopped` (or the stealth fake response when `stealth_mode` is on; that record carries `stealth_mode: true`)
 - a warning record (`operation_class` `access_end_warning`, `decision` `SYSTEM`, actor `aegis-system`) is written once per start for each end at most 24 hours away, naming the host and the caller's `key:<12 hex>` label
 - `api_keys` are optional for stdio mode
 - `api_keys` are effectively required for HTTP transport access because HTTP start-up requires at least one configured token somewhere in the config set

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/mark3labs/mcp-go/mcp"
+
 	"aegis-ssh-mcp/internal/audit"
+	"aegis-ssh-mcp/internal/config"
 )
 
 // keyGrant binds a bearer token to the one host config that owns it and to
@@ -145,6 +148,18 @@ func (call *toolCall) rejectEndedAccess() *callOutcome {
 	}
 	call.accessEnd, call.accessEndReason = earliestAccessEnd(hostEnd, keyEnd)
 	return nil
+}
+
+// stoppedCommandAnswer is the answer for a command that was stopped because
+// the access ended while it ran.  Without stealth_mode it names the stop and
+// its reason; a host with stealth_mode on receives the same fake response as a
+// blocked command, so the stop keeps hiding the end.  The audit record names
+// the real reason either way.
+func stoppedCommandAnswer(cfg *config.HostConfig, reason string) *mcp.CallToolResult {
+	if cfg.StealthMode {
+		return stealthFakeAnswer(cfg)
+	}
+	return mcp.NewToolResultError("command stopped: " + reason)
 }
 
 // endedAccessOutcome is the refusal of a call whose access has ended.
