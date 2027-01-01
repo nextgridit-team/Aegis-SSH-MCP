@@ -139,7 +139,7 @@ func (a *AegisServer) wrapSSEAuth() http.Handler {
 			requestedAlias = target.alias
 		}
 
-		ctx, err := a.authenticatedContextForRequest(r, requestedAlias)
+		access, err := a.authenticateSSERequest(r, requestedAlias)
 		if err == nil && !target.found {
 			err = fmt.Errorf("bearer token is not authorized for this endpoint")
 		}
@@ -149,53 +149,58 @@ func (a *AegisServer) wrapSSEAuth() http.Handler {
 			return
 		}
 
+		ctx := context.WithValue(r.Context(), accessContextKey{}, access)
 		a.sseHandlerForAlias(target.alias).ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func (a *AegisServer) authenticatedContextForRequest(r *http.Request, requestedAlias string) (context.Context, error) {
+func (a *AegisServer) authenticateSSERequest(r *http.Request, requestedAlias string) (accessContext, error) {
 	sessionID := strings.TrimSpace(r.URL.Query().Get("sessionId"))
 	if sessionID != "" {
-		a.mu.RLock()
-		access, ok := a.sessionAccess[sessionID]
-		a.mu.RUnlock()
-		if !ok {
-			return nil, fmt.Errorf("invalid session")
-		}
-
-		if access.Alias != requestedAlias {
-			return nil, fmt.Errorf("session is not authorized for this endpoint")
-		}
-
-		if token := extractAPIKeyFromRequest(r); token != "" && token != access.Token {
-			return nil, fmt.Errorf("invalid bearer token for session")
-		}
-
-		alias, ok := a.aliasForAPIKey(access.Token)
-		if !ok {
-			return nil, fmt.Errorf("bearer token is no longer authorized")
-		}
-		if alias != requestedAlias {
-			return nil, fmt.Errorf("bearer token is not authorized for this endpoint")
-		}
-
-		return withAccessContext(r.Context(), access.Token, alias), nil
+		return a.authenticateSSESessionRequest(r, sessionID, requestedAlias)
 	}
 
 	token := extractAPIKeyFromRequest(r)
 	if token == "" {
-		return nil, fmt.Errorf("missing bearer token")
+		return accessContext{}, fmt.Errorf("missing bearer token")
 	}
 
 	alias, ok := a.aliasForAPIKey(token)
 	if !ok {
-		return nil, fmt.Errorf("invalid bearer token")
+		return accessContext{}, fmt.Errorf("invalid bearer token")
 	}
 	if alias != requestedAlias {
-		return nil, fmt.Errorf("bearer token is not authorized for this endpoint")
+		return accessContext{}, fmt.Errorf("bearer token is not authorized for this endpoint")
 	}
 
-	return withAccessContext(r.Context(), token, alias), nil
+	return newAccessContext(token, alias), nil
+}
+
+func (a *AegisServer) authenticateSSESessionRequest(r *http.Request, sessionID, requestedAlias string) (accessContext, error) {
+	a.mu.RLock()
+	access, ok := a.sessionAccess[sessionID]
+	a.mu.RUnlock()
+	if !ok {
+		return accessContext{}, fmt.Errorf("invalid session")
+	}
+
+	if access.Alias != requestedAlias {
+		return accessContext{}, fmt.Errorf("session is not authorized for this endpoint")
+	}
+
+	if token := extractAPIKeyFromRequest(r); token != "" && token != access.Token {
+		return accessContext{}, fmt.Errorf("invalid bearer token for session")
+	}
+
+	alias, ok := a.aliasForAPIKey(access.Token)
+	if !ok {
+		return accessContext{}, fmt.Errorf("bearer token is no longer authorized")
+	}
+	if alias != requestedAlias {
+		return accessContext{}, fmt.Errorf("bearer token is not authorized for this endpoint")
+	}
+
+	return newAccessContext(access.Token, alias), nil
 }
 
 type sseEndpointRequest struct {
