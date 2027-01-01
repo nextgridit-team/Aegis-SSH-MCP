@@ -149,6 +149,18 @@ func TestMissingOrEmptyReasonIsRefusedBeforeConnection(t *testing.T) {
 		{"command": "uptime", "reason": "\u2060"},
 		{"command": "uptime", "reason": "\u202e"},
 		{"command": "uptime", "reason": " \u200b \u202e\u2069 "},
+		{"command": "uptime", "reason": "\ufe0f"},
+		{"command": "uptime", "reason": "\U000e0100"},
+		{"command": "uptime", "reason": "\u0301"},
+		{"command": "uptime", "reason": "\u093e"},
+		{"command": "uptime", "reason": "\u034f"},
+		{"command": "uptime", "reason": "\u115f"},
+		{"command": "uptime", "reason": "\u3164"},
+		{"command": "uptime", "reason": "\uffa0"},
+		{"command": "uptime", "reason": "\u2800"},
+		{"command": "uptime", "reason": "\U00013441"},
+		{"command": "uptime", "reason": "\U0001d159"},
+		{"command": "uptime", "reason": " \u0301 \ufe0f \u3164 "},
 	}
 	for _, args := range cases {
 		res := callHostTool(t, handler, ctxAlpha, args)

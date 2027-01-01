@@ -24,7 +24,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 // Entry is the canonical audit record.  Request-scoped entries always carry a
@@ -151,18 +150,23 @@ func Reason(reason string) string {
 }
 
 // NormalizeAgentReason returns a caller-supplied reason as one line without
-// applying the length limit: every rune that is not printable (control
-// characters, line breaks, Unicode format characters such as zero-width space
-// and bidi overrides, and other separators) collapses to a single space,
-// white space runs are normalized, and the result is trimmed.  A reason with
-// no printable character normalizes to the empty string.
+// applying the length limit.  It is untrusted text: every rune with no visible
+// glyph (control characters, line breaks, Unicode format characters such as
+// zero-width space and bidi overrides, variation selectors, fillers and other
+// separators) and every combining mark that does not follow a base character
+// collapses to a single space, white space runs are normalized, and the result
+// is trimmed.  A reason with no visible character normalizes to the empty
+// string.
 func NormalizeAgentReason(reason string) string {
 	var b strings.Builder
 	pendingSpace := false
+	canAttach := false
 
 	for _, r := range reason {
-		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+		mark := isAttachingMark(r)
+		if isInvisibleRune(r) || (mark && !canAttach) {
 			pendingSpace = b.Len() > 0
+			canAttach = false
 			continue
 		}
 		if pendingSpace {
@@ -170,13 +174,19 @@ func NormalizeAgentReason(reason string) string {
 			pendingSpace = false
 		}
 		b.WriteRune(r)
+		if !mark {
+			canAttach = true
+		}
 	}
 	return strings.TrimRight(b.String(), " ")
 }
 
 // AgentReason normalizes a caller-supplied reason for the audit record and
-// caps it at maxReasonLength characters.  The value is only a recorded claim;
-// it never affects command validation or execution.
+// caps it at maxReasonLength characters.  It is untrusted text: every rune
+// with no visible glyph and every combining mark that does not follow a base
+// character is collapsed to a space.  A reason with no visible character
+// normalizes to the empty string.  The value is only a recorded claim; it
+// never affects command validation or execution.
 func AgentReason(reason string) string {
 	normalized := NormalizeAgentReason(reason)
 	runes := []rune(normalized)

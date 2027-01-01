@@ -37,7 +37,7 @@ func rawAgentReason(req mcpsdk.CallToolRequest) string {
 // sanitizedAgentReason applies the host's redaction patterns to the complete
 // untrusted reason when redaction is enabled, both as received and as the
 // one-line text that is logged, and caps it for logging, so shortening cannot
-// leave part of a secret behind.  A reason with no printable character counts
+// leave part of a secret behind.  A reason with no visible character counts
 // as empty before redaction, so redaction can never turn an invisible-only
 // reason into a recorded value.  If a pattern cannot be applied, the reason is
 // left out of the audit record rather than recorded unredacted; a host that
