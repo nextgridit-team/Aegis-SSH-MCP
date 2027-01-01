@@ -19,6 +19,7 @@ Each host config tells Aegis:
 - which rule profile to enforce
 - whether every tool call must explain why a command is sent
 - whether the full command text is recorded in the audit log
+- how many commands one caller key may send per minute and run at the same time
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
 - whether returned output should be redacted
@@ -54,6 +55,7 @@ Important behavior:
 - duplicate host aliases fail the config sync
 - duplicate endpoint aliases after sanitizing also fail the config sync
 - duplicate bearer tokens across different hosts also fail the config sync; the error names both host aliases and the token's `key:<12 hex>` label, never the token value
+- a config sync keeps the command limit counters and the running commands: a new limit value applies to the next call, and what a caller already used in the current minute stays used
 
 ## Minimal Example
 
@@ -443,6 +445,78 @@ Example:
 Bytes beyond the cap are discarded at capture time rather than buffered, and the
 tool response ends with a truncation notice. Lower it for hosts whose commands
 can produce very chatty output; raise it only as far as the client needs.
+
+### `max_commands_per_minute`
+
+Optional.
+
+Default:
+
+```json
+30
+```
+
+This bounds how many commands one caller key may send for this host within a
+rolling minute. Every attempt that passes the caller and host checks counts,
+including a command the parser or the rule profile refuses, so a caller cannot
+try rule patterns without limit. A command over the limit is refused at once:
+it does not wait in a queue. The refusal and its audit record name the limit and
+say how many seconds to wait.
+
+Behavior:
+
+- counted per host config and caller key: each bearer token in `api_keys` has
+  its own count, and `local-stdio` is the one caller of the stdio transport
+- a dynamic profile keeps one count per profile and caller key, not per
+  target host, so a caller-supplied host name cannot create new counters
+- an existing host file without this setting loads unchanged and takes the
+  default of 30
+- the count belongs to one gateway process and is kept across a configuration
+  reload; it starts from zero when the gateway restarts
+- the default is a budget ordinary interactive work does not reach - an agent
+  typically sends a few commands a minute to one host - while a runaway loop
+  still stops at 30 SSH sessions a minute. Lower it for a host where a busier
+  caller is not expected; raise it for automation that legitimately sends more
+
+Example:
+
+```json
+"max_commands_per_minute": 60
+```
+
+### `max_concurrent_commands`
+
+Optional.
+
+Default:
+
+```json
+4
+```
+
+This bounds how many commands one caller key may run at the same time on this
+host. A command sent while the limit is reached is refused at once, with an
+answer naming the limit and how long to wait at most.
+
+Behavior:
+
+- counted the same way as `max_commands_per_minute`: per host config and caller
+  key, and kept across a configuration reload, including the places of commands
+  that are still running
+- a running command keeps its place until it ends, and returns it on every
+  path: a normal answer, an execution error, a caller cancellation and reaching
+  `command_timeout_seconds`
+- one agent rarely runs more than one command for a host at once; 4 leaves room
+  for parallel tool calls while bounding the SSH sessions opened together, and
+  each of them is also bounded by `command_timeout_seconds`
+- the wait reported with a refusal is an upper bound: the longest time a
+  running command may still run under `command_timeout_seconds`
+
+Example:
+
+```json
+"max_concurrent_commands": 2
+```
 
 ### `stealth_mode`
 

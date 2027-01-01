@@ -17,6 +17,7 @@ import (
 
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/limit"
 	"aegis-ssh-mcp/internal/rules"
 	sshexec "aegis-ssh-mcp/internal/ssh"
 	"aegis-ssh-mcp/internal/version"
@@ -28,6 +29,11 @@ type AegisServer struct {
 	mcpSrv     *server.MCPServer
 	ruleEngine *rules.Engine
 	logger     *audit.Logger
+
+	// limits counts commands per host and caller key.  It is created with
+	// the server and kept across config reloads, so a reload neither resets
+	// the per-minute counts nor drops a running command's place.
+	limits *limit.Guard
 
 	watcher    *fsnotify.Watcher
 	configsDir string
@@ -75,6 +81,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		mcpSrv:        mcpSrv,
 		ruleEngine:    ruleEngine,
 		logger:        logger,
+		limits:        limit.NewGuard(nil),
 		watcher:       watcher,
 		configsDir:    configsDir,
 		rulesDir:      rulesDir,

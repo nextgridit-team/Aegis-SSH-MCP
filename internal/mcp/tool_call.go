@@ -10,6 +10,7 @@ import (
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/command"
 	"aegis-ssh-mcp/internal/config"
+	"aegis-ssh-mcp/internal/limit"
 )
 
 // toolCall carries the state of one host tool invocation from the request
@@ -34,6 +35,9 @@ type toolCall struct {
 	parsed         *command.Parsed
 	operationClass string
 	validated      validatedCommand
+
+	// limitTicket holds the running-command place of an accepted call.
+	limitTicket *limit.Ticket
 }
 
 // callOutcome is the plain result of one step: the answer for the caller and
@@ -47,6 +51,7 @@ type callOutcome struct {
 func (a *AegisServer) makeToolHandler(alias string) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		call := a.newToolCall(ctx, req, alias)
+		defer call.releaseLimitTicket()
 		outcome := call.run()
 		call.record(outcome.entry)
 		return outcome.result, nil
@@ -80,6 +85,7 @@ func (call *toolCall) run() callOutcome {
 		call.rejectEmptyCommand,
 		call.rejectUnauthorizedCaller,
 		call.rejectRemovedHost,
+		call.enforceCommandLimits,
 		call.rejectMissingReason,
 		call.resolveExecutionConfig,
 		call.parseCommand,
