@@ -21,7 +21,9 @@ import (
 const selfSignedCertLifetime = 3650 * 24 * time.Hour
 
 // validateTLSBaseURL requires the client address used for the certificate
-// host name before any file is created.  With TLS disabled the SSE listener
+// host name before a certificate pair is created.  It runs only when a pair
+// will be generated, so an existing certificate pair skips it like an existing
+// host config skips the host settings.  With TLS disabled the SSE listener
 // reports the missing AEGIS_SSE_BASE_URL itself.
 func (c Config) validateTLSBaseURL() error {
 	if c.DisableTLS {
@@ -40,20 +42,39 @@ func (c Config) validateTLSBaseURL() error {
 	return nil
 }
 
-// createTLS creates a self-signed certificate and key when TLS is enabled and
-// both files are missing.  Existing files are left untouched.
-func (c Config) createTLS() error {
+// needsTLSPair reports whether a certificate pair must still be generated,
+// refusing a configuration that cannot be used when it does.  The client
+// address is required only here, when a certificate will actually be written:
+// an existing pair leaves nothing to create, like an existing host config
+// leaves nothing for the host settings.
+func (c Config) needsTLSPair() (bool, error) {
 	if c.tlsDisabled() {
-		return nil
+		return false, nil
 	}
 	if filepath.Clean(c.TLSCertFile) == filepath.Clean(c.TLSKeyFile) {
-		return errors.New("AEGIS_SSE_TLS_CERT_FILE and AEGIS_SSE_TLS_KEY_FILE must name different files")
+		return false, errors.New("AEGIS_SSE_TLS_CERT_FILE and AEGIS_SSE_TLS_KEY_FILE must name different files")
 	}
 	missing, err := c.tlsPairMissing()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !missing {
+		return false, nil
+	}
+	if err := c.validateTLSBaseURL(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// createTLS creates a self-signed certificate and key when TLS is enabled and
+// both files are missing.  Existing files are left untouched.
+func (c Config) createTLS() error {
+	needed, err := c.needsTLSPair()
+	if err != nil {
+		return err
+	}
+	if !needed {
 		return nil
 	}
 	return c.writeTLSPair()

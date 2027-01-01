@@ -217,7 +217,7 @@ Some containers, such as the Unraid template in [docs/unraid.md](unraid.md), can
 | `AEGIS_SETUP_HOST_FINGERPRINT` | Pinned `SHA256:...` host key fingerprint. No default; the all-zero placeholder is refused. |
 | `AEGIS_SETUP_PROFILE` | Rule profile for the first host (default `readonly-safe`); it must exist in the rules directory. |
 | `AEGIS_KEYS_DIR` | Directory for generated SSH keys; default is the `keys` directory beside `AEGIS_CONFIGS_DIR`. |
-| `AEGIS_SSE_BASE_URL` | Client address; with TLS enabled it must be an `https://` address and names the certificate. |
+| `AEGIS_SSE_BASE_URL` | Client address; required when a certificate is generated (TLS enabled, both certificate paths set, both files missing), where it must be an `https://` address and names the certificate. |
 | `AEGIS_SSE_TLS_CERT_FILE`, `AEGIS_SSE_TLS_KEY_FILE` | Paths the SSE listener uses; when both are missing, a self-signed pair is generated there. |
 
 On a start where `configs/<host-name>.json` does not exist, it creates the config (mode `0600`, with a new random 64-character hex bearer token), an Ed25519 key pair `keys/<host-name>_ed25519` and `keys/<host-name>_ed25519.pub` (mode `0600`) and, when TLS is enabled and both certificate files are missing, a self-signed certificate and key (certificate `0644`, key `0600`; valid for ten years for `localhost`, `127.0.0.1`, `::1` and the `AEGIS_SSE_BASE_URL` host). Directories are created `0700`. Files belong to the user the container runs as (`65532` in the image, `99:100` under the Unraid template).

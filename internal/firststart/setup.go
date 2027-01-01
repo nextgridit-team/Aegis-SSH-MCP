@@ -83,7 +83,7 @@ func FromEnv(getenv func(string) string, configsDir, rulesDir string) (Config, e
 // then ensures the TLS certificate pair exists.  Files that already exist are
 // left untouched.
 func Run(cfg Config) error {
-	if err := cfg.validateTLSBaseURL(); err != nil {
+	if _, err := cfg.needsTLSPair(); err != nil {
 		return err
 	}
 	if err := cfg.createHost(); err != nil {

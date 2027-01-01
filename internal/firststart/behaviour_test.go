@@ -166,11 +166,55 @@ func TestRunKeepsExistingConfigWhenSettingsAreCleared(t *testing.T) {
 	cleared.SSHUser = ""
 	cleared.Fingerprint = ""
 	cleared.Profile = ""
+	cleared.BaseURL = ""
 	if err := Run(cleared); err != nil {
 		t.Fatalf("restart with cleared settings failed: %v", err)
 	}
 	if got := readFile(t, configPath); !bytes.Equal(got, before) {
 		t.Fatal("existing config changed on restart")
+	}
+}
+
+func TestRunKeepsExistingCertificateWhenSettingsAreCleared(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	cfg := f.config(&bytes.Buffer{})
+	if err := Run(cfg); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+	beforeCert := readFile(t, cfg.TLSCertFile)
+	beforeKey := readFile(t, cfg.TLSKeyFile)
+	cleared := cfg
+	cleared.HostAddress = ""
+	cleared.SSHUser = ""
+	cleared.Fingerprint = ""
+	cleared.Profile = ""
+	cleared.BaseURL = ""
+	if err := Run(cleared); err != nil {
+		t.Fatalf("restart with cleared settings failed: %v", err)
+	}
+	if got := readFile(t, cfg.TLSCertFile); !bytes.Equal(got, beforeCert) {
+		t.Fatal("existing certificate changed on restart")
+	}
+	if got := readFile(t, cfg.TLSKeyFile); !bytes.Equal(got, beforeKey) {
+		t.Fatal("existing certificate key changed on restart")
+	}
+}
+
+func TestRunSkipsCertificateWithoutConfiguredPaths(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	cfg := f.config(&bytes.Buffer{})
+	cfg.TLSCertFile = ""
+	cfg.TLSKeyFile = ""
+	cfg.BaseURL = ""
+	if err := Run(cfg); err != nil {
+		t.Fatalf("Run without certificate paths: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.configs, "example-host.json")); err != nil {
+		t.Fatalf("host config was not created: %v", err)
 	}
 }
 
