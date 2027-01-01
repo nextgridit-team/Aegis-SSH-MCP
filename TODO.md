@@ -6,7 +6,7 @@ _Objective: Intercept calls, validate freshness, and generate the unique Trace I
 |---|---|---|
 |**Nonce/Timestamp Store**|Implement a short-lived (60s TTL) in-memory cache (e.g., Redis or `go-cache`) to track used nonces and request timestamps.|**Non-Replayability:** Prevents attackers from capturing and re-submitting an MCP tool call.|
 |**Freshness Check**|The middleware rejects any request where `timestamp` is outside a 30s drift window or `nonce` already exists in the store.|**Integrity:** Ensures the request is current and unique; stops "lazy" replay attacks.|
-|**UUID Generation**|On a successful validation, generate a cryptographically strong UUID (`Aegis-Req-ID`).|**Correlation:** Creates the anchor for the entire audit trail from LLM to System Call.|
+|**UUID Generation** (done)|Generate a cryptographically random 128-bit request ID (`correlation_id`) for every host tool call, write it to the audit record and return it to the agent with the answer (`structuredContent`, plus a short text line for clients before protocol `2025-06-18`).|**Correlation:** Creates the anchor for the entire audit trail from LLM to System Call.|
 
 #### Phase 2: Execution Propagation (The "Bridge")
 

@@ -159,6 +159,29 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `duration_ms`, and `exit_code` when a command exited non-zero
 
+### Finding the record for an answer
+
+Every host tool answer carries the call's `correlation_id` in the MCP
+`structuredContent` object, for successful, refused and failed calls alike:
+
+```json
+"structuredContent": { "correlation_id": "9f2c..." }
+```
+
+A client on a protocol version before `2025-06-18` does not read
+`structuredContent`, so its answer text also ends with one short line,
+`[request id: <id>]`. The value is the same one written to the audit record,
+so to find the record for an answer, search the audit stream for it:
+
+```bash
+docker compose logs aegis-ssh-mcp | grep -F '"correlation_id":"<id>"'
+```
+
+The ID is a random 128-bit hex value for each tool call and does not encode
+the host, the caller or the command. A disguised refusal (`stealth_mode`)
+carries it exactly as a successful answer does. `aegis_status` writes no audit
+record and carries no request ID.
+
 By default the record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
 
 Gateway lifecycle events such as configuration and rule reloads are recorded separately under the `aegis-system` actor.
