@@ -74,6 +74,17 @@ type Entry struct {
 	// without an individual record, and holds how many refused calls the
 	// record stands for.  It is omitted on every other record.
 	Repeated int `json:"repeated,omitempty"`
+	// RuleRequest is true on a record for a rule request filed through the
+	// per-host request tool.
+	RuleRequest bool `json:"rule_request,omitempty"`
+	// RequestID is the random identifier of a filed rule request.
+	RequestID string `json:"request_id,omitempty"`
+	// RequestedCommand is the normalized command text a rule request asks to
+	// allow.  It is written on rule request records only.
+	RequestedCommand string `json:"requested_command,omitempty"`
+	// DerivedRule is the anchored allow-list pattern the gateway derived for
+	// a rule request.
+	DerivedRule string `json:"derived_rule,omitempty"`
 }
 
 // Logger serialises audit entries as newline-delimited JSON to a writer

@@ -6,7 +6,7 @@ The important model is:
 
 - one `.json` file = one fixed host config or one dynamic host profile
 - one config = one MCP endpoint
-- one config = one SSH command tool (`aegis_ssh_<alias>`) and its check tool (`aegis_check_<alias>`)
+- one config = one SSH command tool (`aegis_ssh_<alias>`), its check tool (`aegis_check_<alias>`) and its rule request tool (`aegis_request_<alias>`, not offered when `stealth_mode` is on)
 - one config = one rule profile assignment
 - one config = one set of bearer tokens for that endpoint
 
@@ -98,7 +98,7 @@ Dynamic SSH profile example:
 }
 ```
 
-This creates a tool named `aegis_ssh_linux-dynamic` that accepts `host`, `command` and, by default, a `reason` argument, and a check tool named `aegis_check_linux-dynamic` that takes the same arguments and answers whether the command would be allowed without connecting. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
+This creates a tool named `aegis_ssh_linux-dynamic` that accepts `host`, `command` and, by default, a `reason` argument, a check tool named `aegis_check_linux-dynamic` that takes the same arguments and answers whether the command would be allowed without connecting, and a rule request tool named `aegis_request_linux-dynamic` that files a request for a command refused only by the allow list. A call for a host that is not listed in `pinned_hosts` is refused before any connection is made, so the profile cannot be pointed at an unmanaged machine.
 
 Password-based SSH example:
 
@@ -166,7 +166,7 @@ Example:
 That becomes:
 
 - endpoint path: `/mcp/my-server/sse`
-- tool names: `aegis_ssh_my-server` and its check tool `aegis_check_my-server`
+- tool names: `aegis_ssh_my-server`, its check tool `aegis_check_my-server` and its rule request tool `aegis_request_my-server` (omitted when `stealth_mode` is on)
 
 Important behavior:
 
@@ -323,7 +323,7 @@ Default:
 true
 ```
 
-When true, every `aegis_ssh_<alias>` and `aegis_check_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks, control characters and other characters that render no visible glyph (including Unicode format characters, variation selectors, fillers and combining marks that do not follow a base character) flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true, both to the reason as received and to its complete one-line form before it is shortened. A reason that contains no visible character counts as empty and is refused when a reason is required. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
+When true, every `aegis_ssh_<alias>`, `aegis_check_<alias>` and `aegis_request_<alias>` tool call must include a non-empty `reason` argument: one short sentence about the goal of the command. A call without it is refused before any connection is made. The reason is recorded in the audit log as `agent_reason` for allowed, refused, failed and cancelled commands. It is treated as untrusted text, normalized to one line of at most 300 characters with line breaks, control characters and other characters that render no visible glyph (including Unicode format characters, variation selectors, fillers and combining marks that do not follow a base character) flattened to spaces, and the host's `redaction_patterns` apply to it when `redaction_enabled` is true, both to the reason as received and to its complete one-line form before it is shortened. A reason that contains no visible character counts as empty and is refused when a reason is required. The reason is a claim only: it never decides whether a command is allowed and is never sent to the remote host.
 
 Example:
 
@@ -468,6 +468,7 @@ Important behavior:
 - it does not hide real SSH connection or execution errors
 - audit logs still record the blocked event
 - a command check for this host is refused itself, without inspecting the command, so a check cannot reveal whether a command would be allowed
+- the rule request tool `aegis_request_<alias>` is not offered for this host at all, and a direct call is refused without inspecting the command, so the request flow cannot reveal that a refusal happened
 
 ### `fake_response`
 

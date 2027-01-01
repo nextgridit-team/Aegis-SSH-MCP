@@ -106,6 +106,20 @@ When `stealth_mode` is enabled for a host, the check itself is refused (`AEGIS B
 
 A check is recorded as an audit entry marked with `check: true`; its `decision` is `PASS` when the command would be allowed and `FAIL` when it would be refused. An allowed check is neither a promise nor a permit: the command tool checks the command again in full before it runs.
 
+### Requesting a rule for a refused command
+
+Each host config also exposes a per-host request tool named `aegis_request_<alias>` beside the command and check tools. It takes the command text (and the same target and reason arguments as the other host tools) and lets an agent ask for a rule when a command is refused because it matches no allow-list entry.
+
+Only that refusal can be requested. A command that matched a blacklist entry, failed the parent-directory operand check, was refused by a pipeline filter rule or did not parse is refused with no request filed: there is no path to ask a person about an explicitly forbidden command. A command that is already allowed files nothing either.
+
+The gateway derives the proposed rule itself from the parsed command; the agent never supplies a rule or a pattern. The rule is the first command segment's executable and literal arguments, with every regular-expression character quoted, anchored at both ends (`^...$`): the strictest allow-list pattern that admits only that command.
+
+A filed request gets a random 128-bit identifier and is stored in a bounded pending list for that host. The list holds at most 64 pending requests per host. Filing the same normalized command again while its request is pending returns the existing request ID and adds no entry. When the list is full, a new request is refused with `AEGIS BLOCKED - pending rule request list for this host is full; no request was filed` and no entry is added; existing pending requests stay. A normalized command longer than 1000 characters is refused as too long to request. Pending requests live in memory for the process lifetime; a host removed from the configuration loses its pending requests. Once per-host request limits exist, filing a rule request counts toward them.
+
+The answer to the agent names only the request ID (`AEGIS REQUEST FILED - request id: <id>`): no pattern of the profile, no neighbouring commands and nothing about the deciding person. On a host with `stealth_mode` enabled the request tool is not offered at all, and a direct call is refused without inspecting the command (`AEGIS BLOCKED - rule requests are not available for this host`), so the flow cannot reveal that a refusal happened.
+
+Every filed request writes one audit record carrying the caller (`actor`), the configured host (`configured_host`), the requested command (`requested_command`), the derived rule (`derived_rule`) and the request ID (`request_id`), marked with `"rule_request": true`. Because a person has to read the request, rule request records always include the requested command and derived rule, whether or not `log_commands` is enabled; both are redacted with the host's `redaction_patterns` when redaction is enabled, so enable `redaction_enabled` with patterns covering the secrets requests may carry. Filed rule request records are always written in full rather than counted into a refusal summary. The trust model keeps approval authority with whoever operates the gateway, the same person who could edit the profile by hand. This flow adds no notification channel and no new network surface. Profile evolution under human supervision is part of the product's scope.
+
 ---
 
 ## 3. Hardened Distroless ("Scratch") Environment
@@ -168,6 +182,7 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `target_host` — present only for a dynamic profile with `"log_commands": true`; the requested target host
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `check` — `true` on a record for a command check from `aegis_check_<alias>`; omitted on records for real command calls. A check record has `decision` `PASS` when the command would be allowed and `FAIL` when it would be refused
+- `rule_request`, `request_id`, `requested_command`, `derived_rule` — on a record for a filed rule request from `aegis_request_<alias>`, holding the derived anchored rule, the normalized command, the random request ID and `"rule_request": true`; `requested_command` and `derived_rule` are redacted with the host's patterns when redaction is on
 - `duration_ms`, and `exit_code` when a command exited non-zero
 - `repeated` — present only on a refusal summary record (see [Bounded refusal records](#bounded-refusal-records)); how many refused calls the record counts
 
@@ -217,7 +232,8 @@ when the server stops, any count still held back is written as one summary
 record.
 
 Records with any other decision (`PASS`, `ERROR`, `CANCELLED`), records for
-allowed command checks and gateway lifecycle records are written in full, one
+allowed command checks, filed rule request records (which carry a
+`request_id`) and gateway lifecycle records are written in full, one
 per call, as before. Each caller and host pair has its own budget, and a
 refused call recorded in full keeps its usual fields and its `correlation_id`.
 

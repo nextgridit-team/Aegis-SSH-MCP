@@ -76,7 +76,8 @@ func newRefusalRecorder(now func() time.Time) *refusalRecorder {
 }
 
 // Log writes one call's audit entry to logger.  An entry that is not a
-// refusal is written as it is.  A refusal is written in full while the
+// refusal, and a rule request record identified by its request ID, is written
+// as it is.  A refusal is written in full while the
 // caller's window budget for its configured host lasts; later refusals in the
 // same window are counted and written as summary records.  A nil logger
 // writes nothing.
@@ -84,7 +85,7 @@ func (r *refusalRecorder) Log(logger *audit.Logger, entry audit.Entry) {
 	if logger == nil {
 		return
 	}
-	if entry.Decision != "FAIL" {
+	if entry.Decision != "FAIL" || entry.RequestID != "" {
 		logger.Log(entry)
 		return
 	}

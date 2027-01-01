@@ -28,6 +28,7 @@ The server exposes:
 
 - one host tool per config file: `aegis_ssh_<alias>`
 - one check tool per config file: `aegis_check_<alias>`, which answers whether a command would be allowed on that host without opening an SSH connection, resolving a name or running anything
+- one rule request tool per config file: `aegis_request_<alias>`, which files a pending rule request for a command refused because it matches no allow-list entry; a host with `stealth_mode` enabled does not get this tool
 - one status tool: `aegis_status`
 
 Config files can be fixed host configs or dynamic profile configs. Dynamic
@@ -41,6 +42,7 @@ Tool metadata is explicit and pinned by tests:
 - every tool carries annotations
 - `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - check tools are marked read-only too: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
+- rule request tools are marked `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`
 - `tools/list` sends each input schema with `required` present, empty for `aegis_status`
 
@@ -66,6 +68,31 @@ with `decision` `PASS` when the command would be allowed or `FAIL` when it
 would be refused. An allowed check is not a permit: the command tool checks the
 command again in full before it runs.
 
+The rule request tool shares the same check chain and runs no SSH connection,
+resolves no name and executes nothing. Only a refusal that comes solely from
+matching no allow-list entry files a request: the rule engine marks such a
+result with `AllowListMiss`; a blacklist match, the parent-directory operand
+check, a pipeline filter refusal, an unknown profile or a command that did not
+parse or is already allowed files nothing and gets the same refusal answer as a
+real call. The gateway derives the rule itself with `rules.DerivedRequestRule`:
+the first command segment's executable and literal arguments as normalized by
+the parser, every regular-expression character quoted with `regexp.QuoteMeta`,
+anchored at both ends (`^...$`), so the pattern admits only that command. A
+normalized command longer than 1000 characters is refused. The request is
+stored in `internal/rulerequest` in a bounded per-host pending list: at most 64
+pending requests per host; the same normalized command returns the existing
+request ID and adds no entry; over the bound the call is refused and nothing is
+stored; a removed host's pending requests are dropped. The answer names only
+the request ID (`AEGIS REQUEST FILED - request id: <id>`), never a pattern,
+neighbour or anything about the deciding person. A host with `stealth_mode`
+enabled does not get the tool and a direct call is refused without inspecting
+the command. A filed request writes an audit record with `rule_request: true`,
+`request_id`, `requested_command` and `derived_rule` (redacted with the host's
+patterns when redaction is on), and is always written in full. Approval
+authority stays with the gateway operator; the flow adds no notification
+channel and no network surface, and profile evolution under human supervision
+is part of the product's scope.
+
 Refused calls, including refused checks, are recorded individually up to a
 small budget per caller actor and configured host alias in each one-minute
 window (10 records). Further refused calls for that pair in the window are
@@ -75,8 +102,8 @@ when the count held back reaches 1, 2, 4, 8 and so on, with `decision` `FAIL`,
 individual record`, `repeated` holding the counted refused calls, `check: true`
 for counted refused checks, and no `correlation_id`. A window end or server
 stop writes the count still held back as one summary record. Records for
-`PASS`, `ERROR`, `CANCELLED` and gateway lifecycle events are written in full
-as before.
+`PASS`, `ERROR`, `CANCELLED`, filed rule requests (identified by `request_id`)
+and gateway lifecycle events are written in full as before.
 
 Every host tool answer carries the call's random 128-bit `correlation_id` in
 `structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
@@ -221,6 +248,7 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
+|   |   |-- rule_request_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
 |   |   |-- sse.go
@@ -238,11 +266,15 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- tool_call_command.go
 |   |   |-- tool_call_execute.go
 |   |   |-- tool_call_handler_test.go
+|   |   |-- tool_call_request.go
 |   |   |-- tool_registry.go
 |   |   `-- tool_registry_test.go
 |   |-- redact
 |   |   |-- redact.go
 |   |   `-- redact_test.go
+|   |-- rulerequest
+|   |   |-- store.go
+|   |   `-- store_test.go
 |   |-- rules
 |   |   |-- bundled_profiles_test.go
 |   |   |-- docker_profile_test.go
@@ -260,6 +292,8 @@ delivered as an SSE `message` event on the open stream.
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
+|   |   |-- requestrule.go
+|   |   |-- requestrule_test.go
 |   |   |-- service_profile_bounds_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
@@ -411,8 +445,9 @@ Responsibilities:
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists, rejecting empty pattern entries
 - refuse any command whose operands contain a parent-directory (`..`) path segment, for every profile, before the profile rules are checked; a value written after `=` is examined as well (see [docs/rules.md](../rules.md))
-- validate the first command's executable, arguments, and legacy full-command shapes
+- validate the first command's executable, arguments, and legacy full-command shapes, marking a whitelist-only refusal with `AllowListMiss`
 - validate pipeline filter segments against the allowed filter list, options and operands
+- derive the anchored rule request pattern from the first command segment with `DerivedRequestRule`
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
@@ -429,6 +464,16 @@ Operator note:
 
 - the practical authoring guide for custom rule files lives in [docs/rules.md](../rules.md)
 - bundled starter profiles now include Debian, Ubuntu, RHEL, Docker, Kubernetes, Proxmox VE, logging, and network-focused examples
+
+### `internal/rulerequest`
+
+Responsibilities:
+
+- keep the bounded in-memory pending rule request list per configured host
+- assign a random 128-bit hex request ID for each new request
+- return the existing request for a repeated normalized command without adding an entry
+- refuse a new request when a host holds 64 pending requests (`ErrPendingListFull`) or the text exceeds 4096 characters (`ErrTextTooLong`), storing nothing on any error
+- drop a host's pending requests when the host is removed from the configuration
 
 ### `internal/ssh`
 
@@ -465,13 +510,16 @@ Responsibilities:
   `command` (normalized for parsed commands, cleaned received text otherwise)
   and the requested dynamic target host as `target_host`, one line, capped at
   2,000 characters; command output is still never stored
+- on a filed rule request record `rule_request`, the random `request_id`, the
+  normalized `requested_command` and the anchored `derived_rule`, with the
+  command and rule bounded and redacted by the host's patterns
 
 ### `internal/mcp`
 
 Responsibilities:
 
 - create the MCP server
-- register host tools
+- register host tools, check tools and rule request tools (request tools only for hosts without `stealth_mode`)
 - expose `aegis_status`
 - watch config and rule directories
 - enforce one-host-per-endpoint behavior for SSE sessions
@@ -504,7 +552,10 @@ Key files:
   - status tool
   - hook registration for filtered `tools/list`
 - `tool_call.go`
-  - per-call state, ordered check steps shared by the command and check tools, and the single audit record
+  - per-call state, ordered check steps shared by the command, check and request tools, and the single audit record
+- `tool_call_request.go`
+  - rule request handling: stealth refusal, allow-list-only gate, gateway-derived
+    rule, pending store call, request-ID-only answer and request audit fields
 - `tool_call_answer.go`
   - attach the call's correlation ID to every host tool answer in
     `structuredContent`, plus one short text line for clients on a protocol
@@ -514,11 +565,11 @@ Key files:
 - `tool_call_check.go`
   - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
 - `tool_call_command.go`
-  - command parsing, rule validation and the validated command type
+  - command parsing, rule validation, the validated command type and the request-mode branch
 - `tool_call_execute.go`
   - execution of the validated command and its answer
 - `tool_annotations.go`
-  - explicit MCP risk annotations for the status, host command and check tools
+  - explicit MCP risk annotations for the status, host command, check and rule request tools
 - `sse.go`
   - HTTPS listener setup
   - per-host endpoint routing

@@ -366,8 +366,12 @@ remove bind-mounted configs, keys or rules.
   check tool `aegis_check_<alias>` are marked read-only (`readOnlyHint: true`,
   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`);
   host command tools are marked `readOnlyHint: false`, `destructiveHint: true`,
-  `idempotentHint: false`, `openWorldHint: true`. Clients that compare raw tool
-  metadata should expect those fields.
+  `idempotentHint: false`, `openWorldHint: true`; each host's rule request tool
+  `aegis_request_<alias>` (offered only when the host does not enable
+  `stealth_mode`) is marked `readOnlyHint: false`, `destructiveHint: false`,
+  `idempotentHint: true`, `openWorldHint: false`. Each non-stealth host config
+  now exposes this additional tool; existing callers keep working. Clients that
+  compare raw tool metadata should expect those fields.
 - **SSE message responses**: POSTs to the host-scoped message endpoint return
   `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
   SSE `message` event on the open stream. Clients must read responses from the
@@ -399,7 +403,10 @@ remove bind-mounted configs, keys or rules.
   summary records carrying `repeated` and no `correlation_id`, with the reason
   `refused calls counted without an individual record`. Parsers that count
   refused calls should add the `repeated` value of a summary record and accept
-  a record without `correlation_id`. Update log parsers
+  a record without `correlation_id`. Rule request records (from
+  `aegis_request_<alias>`) add optional fields `rule_request`, `request_id`,
+  `requested_command` and `derived_rule`, and are always written in full; they
+  do not affect parsers that ignore unknown fields. Update log parsers
   before upgrading a deployment that reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a

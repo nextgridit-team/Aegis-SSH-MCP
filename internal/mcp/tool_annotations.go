@@ -35,3 +35,15 @@ func checkToolAnnotationOptions() []mcp.ToolOption {
 		mcp.WithOpenWorldHintAnnotation(false),
 	}
 }
+
+// requestToolAnnotationOptions marks the rule request tool: it changes no
+// remote state, opens no network connection and filing the same command twice
+// returns the same request ID.
+func requestToolAnnotationOptions() []mcp.ToolOption {
+	return []mcp.ToolOption{
+		mcp.WithReadOnlyHintAnnotation(false),
+		mcp.WithDestructiveHintAnnotation(false),
+		mcp.WithIdempotentHintAnnotation(true),
+		mcp.WithOpenWorldHintAnnotation(false),
+	}
+}
