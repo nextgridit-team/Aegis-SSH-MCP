@@ -181,9 +181,10 @@ func TestMissingOrEmptyReasonIsRefusedBeforeConnection(t *testing.T) {
 		t.Fatalf("missing reason must be refused before any connection: auths=%d execs=%d", auths, execs)
 	}
 
+	h.server.Stop()
 	entries := decodeAudit(t, h.audit)
-	if len(entries) != len(cases) {
-		t.Fatalf("expected %d audit entries, got %d: %s", len(cases), len(entries), h.audit.String())
+	if got := refusedCallsAccounted(entries); got != len(cases) {
+		t.Fatalf("audit records stand for %d refused calls, want %d: %s", got, len(cases), h.audit.String())
 	}
 	for _, entry := range entries {
 		if entry["decision"] != "FAIL" || entry["operation_class"] != "unclassified" {
