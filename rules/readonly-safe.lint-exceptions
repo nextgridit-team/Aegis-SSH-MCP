@@ -32,6 +32,11 @@
       "rule": "program-launcher",
       "pattern": "^systemctl$",
       "reason": "whitelist_regex allows only status, show, is-active, is-enabled and list queries for this unit; start, stop and other service-changing verbs are not allowed."
+    },
+    {
+      "rule": "unrestricted-arguments",
+      "pattern": "^ip\\s+(addr(\\s+(show|list)(\\s+.*)?)?|route(\\s+(show|list|get)(\\s+.*)?)?|link(\\s+(show|list)(\\s+.*)?)?|neigh(\\s+(show|list)(\\s+.*)?)?)$",
+      "reason": "The ip pattern allows only addr, route, link and neigh queries that show, list or get existing entries; options change the address family or output format and do not change host state."
     }
   ]
 }

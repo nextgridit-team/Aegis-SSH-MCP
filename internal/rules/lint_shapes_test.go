@@ -81,7 +81,7 @@ func TestLooseRulesCoverRemainingShapeVariants(t *testing.T) {
 			name:  "absolute path program alternation whitelist operand",
 			rule:  RuleProgramLauncher,
 			loose: `{"profile_name":"p","whitelist_regex":["^/usr/bin/(env|nohup)\\s+\\S+$"]}`,
-			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+\\S+$"]}`,
+			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+-f$"]}`,
 		},
 		{
 			name:  "absolute path writer alternation executable",
@@ -93,7 +93,7 @@ func TestLooseRulesCoverRemainingShapeVariants(t *testing.T) {
 			name:  "absolute path writer alternation whitelist operand",
 			rule:  RuleFileWriter,
 			loose: `{"profile_name":"p","whitelist_regex":["^/bin/(cp|tee)\\s+\\S+$"]}`,
-			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+\\S+$"]}`,
+			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+-f$"]}`,
 		},
 	}
 
