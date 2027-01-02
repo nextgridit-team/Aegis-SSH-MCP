@@ -46,6 +46,9 @@ On first start Aegis creates these files in `/mnt/user/appdata/aegis-ssh-mcp`:
 - `configs/<host-name>.json` (mode 0600) holds the host settings and the bearer token in `api_keys`.
 - `keys/<host-name>_ed25519` (mode 0600) and `keys/<host-name>_ed25519.pub` (mode 0600) are the SSH key pair.
 - `certs/tls.crt` (mode 0644) and `certs/tls.key` (mode 0600) are the self-signed certificate and its private key.
+- `state/rule-requests.state` (mode 0600) is created when the first rule request is filed; it holds pending rule requests and denial cooldowns shared with the operator's `requests` command (see [Deciding pending rule requests in the operator runbook](operations.md#deciding-pending-rule-requests)).
+
+The bundled rule profiles live inside the read-only image, so denying a pending rule request works on Unraid but approving one needs a writable rules directory: copy the profiles you use into appdata and set the template's Rules directory (`AEGIS_RULES_DIR`) to that folder.
 
 Open the Unraid terminal (the `>_` icon) and print the token and the public key:
 

@@ -10,6 +10,7 @@ keys/*
 !keys/.gitkeep
 certs/*
 !certs/.gitkeep
+state/
 
 docs/readme-guidelines-audit.md
 __pycache__/

@@ -984,6 +984,18 @@ write_compose_override() {
     fi
 }
 
+ensure_state_dir() {
+    if ! mkdir -p "$AEGIS_INSTALL_DIR/state"; then
+        die "Could not create the state folder in $AEGIS_INSTALL_DIR. Check the free disk space and permissions, then run this command again."
+    fi
+    if ! chmod 700 "$AEGIS_INSTALL_DIR/state"; then
+        die "Could not set the permissions on the state folder in $AEGIS_INSTALL_DIR."
+    fi
+    if [ "$AEGIS_CONTAINER_USER" = "65532:65532" ]; then
+        chown 65532:65532 "$AEGIS_INSTALL_DIR/state" 2>/dev/null || true
+    fi
+}
+
 write_env_file() {
     env_file=$1
     env_port=$2
@@ -1429,12 +1441,13 @@ install_prepare_only() {
     write_compose_override
     write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
     if [ "$AEGIS_DRY_RUN" = 1 ]; then
-        printf 'Dry run: would prepare %s with configs/, keys/, rules/, docker-compose.yml and .env, and start nothing.\n' "$AEGIS_INSTALL_DIR"
+        printf 'Dry run: would prepare %s with configs/, keys/, rules/, state/, docker-compose.yml and .env, and start nothing.\n' "$AEGIS_INSTALL_DIR"
         printf '  Version: %s\n' "$(version_label)"
         printf '  Port:    %s on 127.0.0.1\n' "$AEGIS_PORT"
         return 0
     fi
     move_prepare_into_place
+    ensure_state_dir
     print_prepare_finish
 }
 
@@ -1667,6 +1680,7 @@ install_fresh() {
     create_host_files "$AEGIS_STAGE/keys" "$AEGIS_STAGE/configs" "$AEGIS_STAGE/rules"
     write_env_file "$AEGIS_STAGE/.env" "$AEGIS_PORT"
     move_fresh_into_place
+    ensure_state_dir
     pull_image
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
     wait_for_auth "$AEGIS_NEW_ALIAS" "$AEGIS_NEW_TOKEN" "$AEGIS_PORT"
@@ -1698,6 +1712,7 @@ install_add_host() {
     if [ "$AEGIS_CONTAINER_USER" = "65532:65532" ]; then
         chown -R 65532:65532 "$AEGIS_INSTALL_DIR/configs" "$AEGIS_INSTALL_DIR/keys" 2>/dev/null || true
     fi
+    ensure_state_dir
     download_dir
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
     wait_for_auth "$AEGIS_NEW_ALIAS" "$AEGIS_NEW_TOKEN" "$AEGIS_PORT"
@@ -1717,6 +1732,7 @@ update_existing_pinned() {
     if ! mv -f "$AEGIS_STAGE/.env" "$AEGIS_INSTALL_DIR/.env"; then
         die "Could not update .env in $AEGIS_INSTALL_DIR. Check the permissions and free space, then run this command again."
     fi
+    ensure_state_dir
 }
 
 update_existing() {
@@ -1739,6 +1755,7 @@ update_existing() {
         fi
         update_rules
     fi
+    ensure_state_dir
     pull_image
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
     first_alias=""
@@ -1793,7 +1810,7 @@ run_install() {
     if [ "$AEGIS_HOST_OPTION_SET" = 0 ] && [ "$AEGIS_TTY" != 1 ]; then
         resolve_version
         if [ "$AEGIS_DRY_RUN" = 1 ]; then
-            printf 'Dry run: would prepare %s with configs/, keys/, rules/, docker-compose.yml and .env, and start nothing.\n' "$AEGIS_INSTALL_DIR"
+            printf 'Dry run: would prepare %s with configs/, keys/, rules/, state/, docker-compose.yml and .env, and start nothing.\n' "$AEGIS_INSTALL_DIR"
             printf '  Version: %s\n' "$(version_label)"
             printf '  Port:    %s on 127.0.0.1\n' "$AEGIS_PORT"
             return 0

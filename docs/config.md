@@ -35,6 +35,8 @@ Examples:
 
 Only `.json` files are loaded from that directory.
 
+The rule request state directory (`AEGIS_STATE_DIR`, default `state/` beside the configs directory) holds `rule-requests.state`, shared by the gateway and the operator's `requests` command. It is not a host config file: see [docs/operations.md](operations.md#deciding-pending-rule-requests) for its layout, permissions and the decision flow.
+
 ## How Config Files Are Applied
 
 Aegis watches the `configs/` directory and hot-reloads changes.
