@@ -544,7 +544,7 @@ func programTokenExtensions(node *syntax.Regexp) ([]string, bool) {
 	case syntax.OpQuest:
 		return optionalTokenExtensions(node.Sub)
 	case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
-		return repeatedTokenExtensions(node.Sub)
+		return repeatedTokenExtensions(node)
 	case syntax.OpConcat:
 		return concatTokenExtensions(node.Sub)
 	default:
@@ -618,13 +618,20 @@ func foldProgramRune(r rune) (rune, bool) {
 }
 
 // alternateTokenExtensions returns the path-text additions of the alternation
-// members that can start a program token.  A member that cannot is skipped so
-// the members that can are still read.
+// members.  A member that cannot start a program token is skipped so the
+// members that can are still read, and a member that can match the empty
+// string contributes the empty extension so the names beside it are read on
+// their own.
 func alternateTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 	var extensions []string
 	stop := false
+	nullable := false
 	for _, sub := range subs {
 		ext, subStop := programTokenExtensions(sub)
+		if nodeNullable(sub) {
+			nullable = true
+			extensions = append(extensions, "")
+		}
 		if len(ext) == 0 {
 			continue
 		}
@@ -634,35 +641,40 @@ func alternateTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 	if len(extensions) == 0 {
 		return nil, false
 	}
-	return extensions, stop
+	return extensions, stop && !nullable
 }
 
 func optionalTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 	if len(subs) != 1 {
 		return nil, false
 	}
-	extensions, stop := programTokenExtensions(subs[0])
-	if len(extensions) == 0 {
-		return []string{""}, true
-	}
-	return append([]string{""}, extensions...), stop
+	extensions, _ := programTokenExtensions(subs[0])
+	return append([]string{""}, extensions...), false
 }
 
-func repeatedTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
-	if len(subs) != 1 {
+// repeatedTokenExtensions returns the additions of a repeated group.  A
+// repeated member that can match the empty string contributes the empty
+// extension, so a name after the repeated group is read on its own.
+func repeatedTokenExtensions(node *syntax.Regexp) ([]string, bool) {
+	if len(node.Sub) != 1 {
 		return nil, false
 	}
-	extensions, stop := programTokenExtensions(subs[0])
-	out := make([]string, 0, len(extensions))
+	extensions, stop := programTokenExtensions(node.Sub[0])
+	nullable := nodeNullable(node)
+	out := make([]string, 0, len(extensions)+1)
+	if nullable {
+		out = append(out, "")
+	}
 	for _, extension := range extensions {
-		if extension != "" {
-			out = append(out, extension)
+		if extension == "" {
+			continue
 		}
+		out = append(out, extension)
 	}
 	if len(out) == 0 {
 		return nil, false
 	}
-	return out, stop
+	return out, stop && !nullable
 }
 
 func concatTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {

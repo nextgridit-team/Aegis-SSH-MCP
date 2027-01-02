@@ -344,9 +344,9 @@ The checks are:
    that can start another program from its arguments; the program it names
    runs with the same SSH access. The program token is read from the parsed
    pattern, so equivalent spellings of the same name are judged alike,
-   including an absolute path and a parenthesised alternation. Tighter
-   example: allow the specific program the host needs instead of the launcher,
-   and use one exact command pattern.
+   including an absolute path, a parenthesised alternation and a member that
+   can be skipped. Tighter example: allow the specific program the host needs
+   instead of the launcher, and use one exact command pattern.
 6. `file-writer` — the executable allowlist or a whitelist pattern names a
    program that can write or change files or host state (package managers,
    `tee`, `cp`, `mv`, `rm`, `chmod`, `sed` and similar), so the profile can
