@@ -250,6 +250,15 @@ directory cannot be written, the gateway logs a warning at start, keeps
 pending requests in memory only and the operator command cannot see them;
 mount a writable state directory to use the flow.
 
+Every state change takes an exclusive lock on a sibling
+`rule-requests.state.lock` file so the gateway and the command never overwrite
+each other. The wait for that lock is bounded at 5 seconds: when another
+process holds it longer than that (a wedged command or a stale lock on a slow
+mount), the operation is refused instead of blocking. A filing answers
+`AEGIS BLOCKED - the rule request could not be stored; no request was filed`,
+the operator command exits `1` naming the held lock, and nothing is stored or
+changed.
+
 ### List pending requests
 
 On a checkout with Go 1.27 or newer:
@@ -273,7 +282,12 @@ docker run --rm \
 
 The list prints each pending request's ID, host (and target host for a dynamic
 profile), the normalized command that triggered it, the derived anchored rule
-and the filing time. Active denial cooldowns are listed below it.
+and the filing time. Active denial cooldowns are listed below it. Stored
+command and rule text is escaped for the terminal: every rune with no visible
+glyph (control characters, format characters, default-ignorable code points,
+blank fillers and a combining mark with no base character to attach to) prints
+as a `\uXXXX` or `\UXXXXXXXX` escape, so an invisible character cannot disguise
+what the stored command contains.
 
 ### Approve a request
 
@@ -303,7 +317,11 @@ allowed by a later manual edit of the profile; deny the stale request to remove
 it.
 
 An approval writes the pattern into the host's rule profile `whitelist_regex`
-array, replacing the file atomically. The gateway's existing rule watcher
+array, replacing the file atomically. The write happens only while the profile
+still holds the content the confirmation was shown for: if another approval or
+a manual edit changed the profile meanwhile, the approval refuses, writes and
+records nothing, tells you to run the command again, and the request stays
+pending. The gateway's existing rule watcher
 reloads the profile without a restart, and a failed reload keeps the previously
 active profiles. The decision is then recorded for the gateway's audit log; a
 decision made while the gateway is stopped is written at its next start.

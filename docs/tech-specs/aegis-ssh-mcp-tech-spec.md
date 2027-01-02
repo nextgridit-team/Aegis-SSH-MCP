@@ -92,8 +92,9 @@ characters; a longer command is refused. The request is stored in the shared
 rule request state file `rule-requests.state` in the rule request state
 directory (`AEGIS_STATE_DIR`, default the `state` directory beside the configs
 directory; the gateway and the operator's `requests` command share it under an
-exclusive file lock) in a bounded per-host pending list: at most 64 pending
-requests per host; the same normalized command for the same target host
+exclusive file lock whose wait is bounded at 5 seconds, so a lock held longer
+refuses the operation instead of blocking a tool call) in a bounded per-host
+pending list: at most 64 pending requests per host; the same normalized command for the same target host
 returns the existing request ID and adds no entry (a different caller-named
 target host of a dynamic profile is a separate request); over the bound the
 call is refused and nothing is stored; a removed host's pending requests and
@@ -688,7 +689,7 @@ Operator note:
 
 Responsibilities:
 
-- keep the bounded pending rule request list per configured host, active denial cooldowns and decision records waiting for the audit log, in an in-memory store or in the shared state file `rule-requests.state` (`Open`) guarded by an exclusive lock file and written atomically with mode 0600
+- keep the bounded pending rule request list per configured host, active denial cooldowns and decision records waiting for the audit log, in an in-memory store or in the shared state file `rule-requests.state` (`Open`) guarded by an exclusive lock file waited for at most 5 seconds (a lock still held is reported as an error and nothing is stored) and written atomically with mode 0600
 - store the caller-named target host of a dynamic profile with the request
 - assign a random 128-bit hex request ID for each new request, also used for decision records, trying at most three times
 - return the existing request for a repeated normalized command and target host without adding an entry
@@ -703,7 +704,8 @@ Responsibilities:
 - implement the operator's `aegis-ssh-mcp requests list|approve|deny` command (`RunCLI`), reading no network input and opening no listener
 - list pending requests with host, target host, command, derived rule and filing time, plus active denial cooldowns
 - for approval, resolve the host config and its rule profile file, validate the derived or edited rule and the updated rules directory through `internal/rules`, refuse a command already allowed by the profile, and build the confirmation preview: the requested command, neighbouring commands the rule now allows and neighbouring commands it still refuses
-- write the updated profile atomically after the operator confirms (or passes `--yes`), then record the decision; restore the previous profile when recording fails
+- write the updated profile atomically after the operator confirms (or passes `--yes`), then record the decision; write only while the profile file still holds the content the plan was prepared from, so an edit made during the confirmation refuses the approval and records nothing, and restore the previous profile when recording fails
+- escape stored command and rule text for the terminal: every rune with no visible glyph (control and format characters, default-ignorable code points, blank fillers and a combining mark with no base character to attach to) prints as a `\uXXXX` or `\UXXXXXXXX` escape, so an invisible character cannot disguise a command or a rule
 - deny a pending request and report the cooldown expiry
 - exit 0 on success, 1 when the command did not complete, 2 on a usage error
 
@@ -738,7 +740,7 @@ Responsibilities:
 - log command and system events
 - normalize the untrusted `agent_reason` to one bounded line with no
   invisible character; it is stored as a claim and never used to make a
-  decision
+  decision; the invisible-glyph classifier (`IsInvisibleRune`, `IsAttachingMark`) is also what the operator command escapes stored text with
 - when a host enables `log_commands`, record the redacted command text as
   `command` (normalized for parsed commands, cleaned received text otherwise)
   and the requested dynamic target host as `target_host`, one line, capped at
