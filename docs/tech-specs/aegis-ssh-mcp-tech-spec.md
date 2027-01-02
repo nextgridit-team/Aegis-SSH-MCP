@@ -469,6 +469,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- fuzz_test.go
 |   |   |-- inspect.go
 |   |   |-- lint.go
+|   |   |-- lint_shapes.go
+|   |   |-- lint_shapes_test.go
 |   |   |-- lint_sidecar.go
 |   |   |-- lint_sidecar_test.go
 |   |   |-- lint_test.go

@@ -322,8 +322,9 @@ the command, and never refuses to start because of it.
 The checks are:
 
 1. `unrestricted-arguments` — a whitelist pattern leaves the argument tail
-   open (`(\s+.*)?$`, `\s.*$` or an unlimited repeated operand group), so
-   options and operands the author did not review also pass.
+   open (`(\s+.*)?$`, `\s.*$`, a character-class run or an unlimited repeated
+   operand group, in any equivalent spelling or ordering), so options and
+   operands the author did not review also pass.
    Tighter example: `^df(?: -h|-k|-T)?$`.
 2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
    with `$`, so it matches part of the value and accepts trailing text or a
@@ -336,17 +337,19 @@ The checks are:
    program that reads or writes files, with no fixed absolute folder, so the
    caller can name any file the SSH account can reach. Tighter example:
    `^cat\s+/var/log/\S+$`.
-5. `program-launcher` — the executable allowlist includes a shell, interpreter,
-   runner, service manager, container or cluster tool that can start another
-   program from its arguments; the program it names runs with the same SSH
-   access. Tighter example: allow the specific program the host needs instead
-   of the launcher, and use one exact command pattern.
-6. `file-writer` — the executable allowlist includes a program that can write
-   or change files or host state (package managers, `tee`, `cp`, `mv`, `rm`,
-   `chmod`, `sed` and similar), so the profile can change the host rather than
-   only inspect it. Tighter example: keep write-capable programs in an ops
-   profile that names each subcommand, or use a read-only profile on a host
-   that only needs inspection.
+5. `program-launcher` — the executable allowlist or a whitelist pattern names
+   a shell, interpreter, runner, service manager, container or cluster tool
+   that can start another program from its arguments; the program it names
+   runs with the same SSH access. A program token written as an absolute path
+   or a parenthesised alternation is judged by each name it can match. Tighter
+   example: allow the specific program the host needs instead of the launcher,
+   and use one exact command pattern.
+6. `file-writer` — the executable allowlist or a whitelist pattern names a
+   program that can write or change files or host state (package managers,
+   `tee`, `cp`, `mv`, `rm`, `chmod`, `sed` and similar), so the profile can
+   change the host rather than only inspect it. Tighter example: keep
+   write-capable programs in an ops profile that names each subcommand, or
+   use a read-only profile on a host that only needs inspection.
 7. `sudo-open` — a whitelist pattern allows `sudo` without fixing the command
    it runs, so any program can run with elevated rights. Tighter example:
    `^sudo\s+/usr/bin/systemctl\s+restart\s+nginx\.service$`.
