@@ -361,9 +361,9 @@ func openArgumentTail(raw string) bool {
 	return parsedOpenArgumentTail(raw)
 }
 
-func isProgramNameByte(b byte) bool {
-	return b == '.' || b == '_' || b == '-' ||
-		(b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+func isProgramNameRune(r rune) bool {
+	return r == '.' || r == '_' || r == '-' ||
+		(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
 }
 
 func hasUnrootedPath(raw string) bool {
