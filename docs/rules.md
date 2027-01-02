@@ -326,8 +326,10 @@ The checks are:
    operand group, in any equivalent spelling or ordering), so options and
    operands the author did not review also pass. The pattern is parsed before
    it is judged, so equivalent spellings of a character class (including
-   POSIX bracket classes), a separator, a quoted or unquoted operand or a
-   repeated group are judged alike, wherever they sit in the pattern.
+   POSIX bracket classes and a class that names a path separator), a
+   separator, a quoted or unquoted operand (including a quoted span that an
+   enclosing group can skip) or a repeated group are judged alike, wherever
+   they sit in the pattern.
    Tighter example: `^df(?: -h|-k|-T)?$`.
 2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
    with `$`, so it matches part of the value and accepts trailing text or a
@@ -346,9 +348,10 @@ The checks are:
    runs with the same SSH access. The program token is read from the parsed
    pattern, so equivalent spellings of the same name are judged alike,
    including an absolute path, a parenthesised alternation, a member that
-   can be skipped, and a character class or wildcard within the name.
-   Tighter example: allow the specific program the host needs instead of the
-   launcher, and use one exact command pattern.
+   can be skipped, and a character class or wildcard within the name,
+   including a class that names a path separator. Tighter example: allow the
+   specific program the host needs instead of the launcher, and use one exact
+   command pattern.
 6. `file-writer` — the executable allowlist or a whitelist pattern names a
    program that can write or change files or host state (package managers,
    `tee`, `cp`, `mv`, `rm`, `chmod`, `sed` and similar), so the profile can

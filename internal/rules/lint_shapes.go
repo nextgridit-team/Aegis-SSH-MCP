@@ -836,12 +836,39 @@ func reducedProgramNames(prefixes []string) []string {
 }
 
 // programNameFromPath returns the lower-case final path segment of a program
-// token.
+// token.  Only a separator outside a grouped fragment is a path separator; a
+// class fragment that includes the separator keeps the whole expression.
 func programNameFromPath(token string) string {
-	if slash := strings.LastIndexByte(token, '/'); slash >= 0 {
+	if slash := lastPathSeparator(token); slash >= 0 {
 		token = token[slash+1:]
 	}
 	return strings.ToLower(token)
+}
+
+// lastPathSeparator returns the index of the last path separator that sits
+// outside any grouped fragment, or -1 when the token has none.
+func lastPathSeparator(token string) int {
+	last := -1
+	depth := 0
+	for i := 0; i < len(token); i++ {
+		switch token[i] {
+		case '\\':
+			i++
+		case '[':
+			i = skipClass(token, i)
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				last = i
+			}
+		}
+	}
+	return last
 }
 
 func whitespaceOnlyExpression(node *syntax.Regexp) bool {
@@ -977,8 +1004,12 @@ func optionalGroupedQuote(body string, i int) bool {
 	if i+1 >= len(body) || body[i+1] != ')' || !optionalQuantifierAt(body, i+2) {
 		return false
 	}
-	open := strings.LastIndexByte(body[:i], '(')
-	if open < 0 {
+	opens := enclosingGroupOpens(body, i)
+	if len(opens) == 0 {
+		return false
+	}
+	open := opens[len(opens)-1]
+	if matchingParen(body, open) != i+1 {
 		return false
 	}
 	prefix := body[open+1 : i]
@@ -997,6 +1028,27 @@ func inlineFlagGroupPrefix(prefix string) bool {
 		}
 	}
 	return true
+}
+
+// enclosingGroupOpens returns the open positions of the groups that enclose
+// position limit, outermost first.
+func enclosingGroupOpens(body string, limit int) []int {
+	var opens []int
+	for j := 0; j < limit && j < len(body); j++ {
+		switch body[j] {
+		case '\\':
+			j++
+		case '[':
+			j = skipClass(body, j)
+		case '(':
+			opens = append(opens, j)
+		case ')':
+			if len(opens) > 0 {
+				opens = opens[:len(opens)-1]
+			}
+		}
+	}
+	return opens
 }
 
 func closingQuoteIndex(body string, i int) int {
@@ -1034,7 +1086,56 @@ func (s classRunScan) groupStep(body string, i int) (int, bool) {
 	}
 	inner := s
 	inner.repeated = s.repeated || unboundedQuantifierFollows(body[end+1:])
-	return end + 1, inner.scan(body[i+1 : end])
+	innerBody := body[i+1 : end]
+	if !s.quoted && optionalQuantifierAt(body, end+1) {
+		if content, ok := quotedSpanContent(innerBody); ok {
+			if inner.scan(content) {
+				return end + 1, true
+			}
+			return end + 1, false
+		}
+	}
+	return end + 1, inner.scan(innerBody)
+}
+
+// quotedSpanContent returns the contents of a group body that is one quoted
+// span, unwrapping any group that encloses the span alone.
+func quotedSpanContent(inner string) (string, bool) {
+	for {
+		start := groupBodyStart(inner)
+		if start >= len(inner) {
+			return "", false
+		}
+		if inner[start] == '(' {
+			end := matchingParen(inner, start)
+			if end != len(inner)-1 {
+				return "", false
+			}
+			inner = inner[start+1 : end]
+			continue
+		}
+		if inner[start] != '\'' && inner[start] != '"' {
+			return "", false
+		}
+		end := closingQuoteIndex(inner, start)
+		if end != len(inner)-1 {
+			return "", false
+		}
+		return inner[start+1 : end], true
+	}
+}
+
+func groupBodyStart(inner string) int {
+	if !strings.HasPrefix(inner, "?") {
+		return 0
+	}
+	if strings.HasPrefix(inner, "?:") {
+		return 2
+	}
+	if colon := strings.IndexByte(inner, ':'); colon > 1 && inlineFlagGroupPrefix(inner[:colon+1]) {
+		return colon + 1
+	}
+	return 0
 }
 
 func unboundedQuantifierFollows(rest string) bool {
