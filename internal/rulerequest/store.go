@@ -182,7 +182,7 @@ func Open(path string) (*Store, error) {
 	}
 	unlock, err := lockStateFile(path + ".lock")
 	if err != nil {
-		return nil, fmt.Errorf("state directory for %s is not writable: %w", path, err)
+		return nil, fmt.Errorf("rule request state file %s is not usable: %w", path, err)
 	}
 	unlock()
 	return &Store{

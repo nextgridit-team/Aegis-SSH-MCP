@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"aegis-ssh-mcp/internal/strictjson"
 )
@@ -20,22 +21,31 @@ func prepareStateDir(path string) error {
 	return nil
 }
 
+// stateLockTimeout bounds how long an operation waits for the shared state
+// lock before it is refused.  The lock sits on the caller path of a rule
+// request, so a holder that is wedged (a suspended operator session, a stale
+// lock on a slow mount) must end in a refusal rather than a hung call.
+const stateLockTimeout = 5 * time.Second
+
+// stateLockRetryInterval is the pause between attempts to take the lock.
+const stateLockRetryInterval = 20 * time.Millisecond
+
 // lockStateFile takes an exclusive advisory lock on lockPath and returns the
 // release function.  The lock serialises the gateway and the operator command
-// across processes.
+// across processes.  The wait for the lock is bounded by stateLockTimeout;
+// when it runs out the operation is refused with an error instead of blocking.
 func lockStateFile(lockPath string) (func(), error) {
+	return lockStateFileWithin(lockPath, stateLockTimeout)
+}
+
+// lockStateFileWithin is lockStateFile with the wait bound given as timeout.
+func lockStateFileWithin(lockPath string, timeout time.Duration) (func(), error) {
 	//nolint:gosec // the lock file lives in the operator-controlled state directory
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	for {
-		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-	if err != nil {
+	if err := acquireStateLock(file, lockPath, timeout); err != nil {
 		_ = file.Close()
 		return nil, err
 	}
@@ -44,6 +54,32 @@ func lockStateFile(lockPath string) (func(), error) {
 		syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 		_ = file.Close()
 	}, nil
+}
+
+// acquireStateLock takes the exclusive lock on file, retrying a held lock
+// without blocking until timeout expires.  A lock held by another process for
+// longer than timeout is reported as an error.
+func acquireStateLock(file *os.File, lockPath string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("lock rule request state file %s: %w", lockPath, err)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf(
+				"rule request state lock %s is held by another process; gave up after %s",
+				lockPath, timeout,
+			)
+		}
+		time.Sleep(stateLockRetryInterval)
+	}
 }
 
 // readFileIfExists returns the file content, or nil when the file is absent.

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,6 +30,9 @@ func TestStateLimitsArePinnedLiterally(t *testing.T) {
 	}
 	if StateVersion != 1 {
 		t.Fatalf("StateVersion = %d, want 1", StateVersion)
+	}
+	if stateLockTimeout != 5*time.Second {
+		t.Fatalf("stateLockTimeout = %s, want 5s", stateLockTimeout)
 	}
 }
 
@@ -381,4 +386,45 @@ func TestConcurrentFileStoreFilingsReturnOneRequest(t *testing.T) {
 	if got := len(first.Pending("alpha-host")); got != 1 {
 		t.Fatalf("concurrent duplicate filings stored %d requests", got)
 	}
+}
+
+func TestStateLockWaitIsBoundedAndFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	lockPath := filepath.Join(t.TempDir(), StateFileName+".lock")
+	holder, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock holder: %v", err)
+	}
+	defer func() { _ = holder.Close() }()
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatalf("take lock: %v", err)
+	}
+	releaseHolder := func(t *testing.T) {
+		t.Helper()
+		if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_UN); err != nil {
+			t.Fatalf("unlock holder: %v", err)
+		}
+	}
+
+	start := time.Now()
+	unlock, err := lockStateFileWithin(lockPath, 60*time.Millisecond)
+	if err == nil {
+		unlock()
+		t.Fatal("lockStateFileWithin took a lock another process held")
+	}
+	if !strings.Contains(err.Error(), "held by another process") {
+		t.Fatalf("lock timeout error = %v, want a message naming the held lock", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("bounded lock wait took %s, want it to give up near 60ms", elapsed)
+	}
+
+	// The same wait succeeds once the holder releases the lock.
+	releaseHolder(t)
+	unlock, err = lockStateFileWithin(lockPath, 60*time.Millisecond)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	unlock()
 }
