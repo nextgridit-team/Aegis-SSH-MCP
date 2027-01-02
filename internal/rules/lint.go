@@ -222,14 +222,14 @@ func (c *looseRuleCollector) lintWhitelists() {
 		if openArgumentTail(raw) {
 			c.add(RuleUnrestrictedArguments, raw, "")
 		}
-		if program := leadingProgram(raw); pathPrograms[program] && hasUnrootedPath(raw) {
+		if program := firstPathProgram(raw); program != "" && hasUnrootedPath(raw) {
 			c.add(RuleOpenPath, raw, program)
 		}
 		if sudoOpen(raw) {
 			c.add(RuleSudoOpen, raw, "")
 		}
 		if len(c.profile.ExecutableWhitelistRegex) == 0 {
-			c.addProgramCapability(raw, leadingProgram(raw))
+			c.addProgramCapability(raw, leadingPrograms(raw))
 		}
 	}
 }
@@ -261,20 +261,46 @@ func (c *looseRuleCollector) lintExecutableList() {
 			c.add(RuleProgramLauncher, raw, program)
 			continue
 		}
+		if program := firstProgramInList(leadingPrograms(raw), launcherPrograms); program != "" {
+			c.add(RuleProgramLauncher, raw, program)
+			continue
+		}
 		if program := firstMatchingProgram(re, writerPrograms); program != "" {
+			c.add(RuleFileWriter, raw, program)
+			continue
+		}
+		if program := firstProgramInList(leadingPrograms(raw), writerPrograms); program != "" {
 			c.add(RuleFileWriter, raw, program)
 		}
 	}
 }
 
-func (c *looseRuleCollector) addProgramCapability(pattern, program string) {
-	if firstMatchingProgramName(program, launcherPrograms) {
+func (c *looseRuleCollector) addProgramCapability(pattern string, programs []string) {
+	if program := firstProgramInList(programs, launcherPrograms); program != "" {
 		c.add(RuleProgramLauncher, pattern, program)
 		return
 	}
-	if firstMatchingProgramName(program, writerPrograms) {
+	if program := firstProgramInList(programs, writerPrograms); program != "" {
 		c.add(RuleFileWriter, pattern, program)
 	}
+}
+
+func firstProgramInList(programs, list []string) string {
+	for _, program := range programs {
+		if firstMatchingProgramName(program, list) {
+			return program
+		}
+	}
+	return ""
+}
+
+func firstPathProgram(raw string) string {
+	for _, program := range leadingPrograms(raw) {
+		if pathPrograms[program] {
+			return program
+		}
+	}
+	return ""
 }
 
 func firstMatchingProgram(re *regexp.Regexp, programs []string) string {
@@ -326,36 +352,10 @@ func openArgumentTail(raw string) bool {
 	if openWildcardTail.MatchString(body) {
 		return true
 	}
-	return repeatedOperandTail(body)
-}
-
-func repeatedOperandTail(body string) bool {
-	core := strings.TrimSuffix(strings.TrimSuffix(body, "*"), "+")
-	if !strings.HasSuffix(core, ")") {
-		return false
-	}
-	open := strings.LastIndex(core, "(")
-	if open < 0 {
-		return false
-	}
-	inner := core[open+1 : len(core)-1]
-	inner = strings.TrimPrefix(inner, "?:")
-	switch inner {
-	case `\s+\S+`, `\s\S+`, `\s+[^\s]+`, `\s[^\s]+`:
+	if trailingOpenClass(body) {
 		return true
 	}
-	return false
-}
-
-func leadingProgram(raw string) string {
-	value := strings.TrimSpace(raw)
-	value = inlineFlagPrefix.ReplaceAllString(value, "")
-	value = strings.TrimPrefix(value, "^")
-	end := 0
-	for end < len(value) && isProgramNameByte(value[end]) {
-		end++
-	}
-	return value[:end]
+	return operandGroupTail(body)
 }
 
 func isProgramNameByte(b byte) bool {
