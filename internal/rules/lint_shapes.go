@@ -617,13 +617,16 @@ func foldProgramRune(r rune) (rune, bool) {
 	return r, true
 }
 
+// alternateTokenExtensions returns the path-text additions of the alternation
+// members that can start a program token.  A member that cannot is skipped so
+// the members that can are still read.
 func alternateTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 	var extensions []string
 	stop := false
 	for _, sub := range subs {
 		ext, subStop := programTokenExtensions(sub)
 		if len(ext) == 0 {
-			return nil, false
+			continue
 		}
 		extensions = append(extensions, ext...)
 		stop = stop || subStop

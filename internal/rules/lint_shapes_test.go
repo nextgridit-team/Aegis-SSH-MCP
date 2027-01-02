@@ -137,7 +137,7 @@ func TestLeadingProgramsReadParsedPattern(t *testing.T) {
 		{name: "alternation", pattern: `^(env|nohup)\s+\S+$`, want: "env,nohup"},
 		{name: "path alternation", pattern: `^/usr/bin/(env|nohup)$`, want: "env,nohup"},
 		{name: "optional path prefix", pattern: `^/(?:usr/)?bin/(env|nohup)$`, want: "env,nohup"},
-		{name: "optional argument group", pattern: `^df(?: -h|-k|-T)?$`, want: "df"},
+		{name: "optional argument group", pattern: `^df(?: -h|-k|-T)?$`, want: "df,df-"},
 		{name: "named capture group", pattern: `^(?P<x>env)\s+\S+$`, want: "env"},
 		{name: "hex escaped name", pattern: `^\x65nv\s+\S+$`, want: "env"},
 		{name: "hex escaped path", pattern: `^\x2fusr\x2fbin\x2fenv\s+\S+$`, want: "env"},
@@ -150,6 +150,13 @@ func TestLeadingProgramsReadParsedPattern(t *testing.T) {
 		{name: "upper case path with flag", pattern: `(?i)^/USR/BIN/ENV\s+\S+$`, want: "env"},
 		{name: "leading whitespace name", pattern: `^\s*env\s+\S+$`, want: "env"},
 		{name: "leading whitespace path", pattern: `^\s*/usr/bin/env\s+\S+$`, want: "env"},
+		{name: "mixed alternation whitespace first", pattern: `^( env|nohup)\s+\S+$`, want: "nohup"},
+		{name: "mixed alternation whitespace second", pattern: `^(env| nohup)\s+\S+$`, want: "env"},
+		{name: "mixed path alternation whitespace first", pattern: `^/usr/bin/( env|nohup)\s+\S+$`, want: "nohup"},
+		{name: "mixed path alternation whitespace second", pattern: `^/usr/bin/(env| nohup)\s+\S+$`, want: "env"},
+		{name: "mixed non-capturing alternation", pattern: `^(?: env|nohup)\s+\S+$`, want: "nohup"},
+		{name: "mixed path alternation without operand", pattern: `^/usr/bin/( env|nohup)$`, want: "nohup"},
+		{name: "mixed whitespace escape member", pattern: `^(\senv|nohup)\s+\S+$`, want: "nohup"},
 	}
 
 	for _, tc := range cases {
@@ -248,6 +255,18 @@ func TestLooseRulesCoverProgramAndClassRunSpellings(t *testing.T) {
 			rule:  RuleProgramLauncher,
 			loose: `{"profile_name":"p","executable_whitelist_regex":["^\\x2fusr\\x2fbin\\x2fenv$"],"whitelist_regex":["^\\x2fusr\\x2fbin\\x2fenv$"]}`,
 			tight: tightProgram,
+		},
+		{
+			name:  "mixed alternation member program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^( env|nohup)\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "mixed alternation member program path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^/usr/bin/( env|nohup)\\s+\\S+$"]}`,
+			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+-f$"]}`,
 		},
 		{
 			name:  "class run before a fixed tail",
