@@ -324,7 +324,9 @@ The checks are:
 1. `unrestricted-arguments` — a whitelist pattern leaves the argument tail
    open (`(\s+.*)?$`, `\s.*$`, a character-class run or an unlimited repeated
    operand group, in any equivalent spelling or ordering), so options and
-   operands the author did not review also pass.
+   operands the author did not review also pass. The pattern is parsed before
+   it is judged, so equivalent spellings of a character class, a separator or
+   a repeated group are judged alike, wherever they sit in the pattern.
    Tighter example: `^df(?: -h|-k|-T)?$`.
 2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
    with `$`, so it matches part of the value and accepts trailing text or a
@@ -340,8 +342,9 @@ The checks are:
 5. `program-launcher` — the executable allowlist or a whitelist pattern names
    a shell, interpreter, runner, service manager, container or cluster tool
    that can start another program from its arguments; the program it names
-   runs with the same SSH access. A program token written as an absolute path
-   or a parenthesised alternation is judged by each name it can match. Tighter
+   runs with the same SSH access. The program token is read from the parsed
+   pattern, so equivalent spellings of the same name are judged alike,
+   including an absolute path and a parenthesised alternation. Tighter
    example: allow the specific program the host needs instead of the launcher,
    and use one exact command pattern.
 6. `file-writer` — the executable allowlist or a whitelist pattern names a
