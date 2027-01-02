@@ -3,6 +3,7 @@ package rules
 import (
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -538,6 +539,31 @@ func TestLooseRulesAcceptsNonLauncherBehindOptionalMember(t *testing.T) {
 	}
 	if findings := profile.LooseRules(); len(findings) != 0 {
 		t.Fatalf("profile reported findings: %+v", findings)
+	}
+}
+
+func TestLeadingProgramsBoundsCandidateAllocation(t *testing.T) {
+	const members = 800
+	names := make([]string, members)
+	for i := range names {
+		names[i] = fmt.Sprintf("q%02dzz%d", i, i%7)
+	}
+	alt := "(?:" + strings.Join(names, "|") + ")"
+	pattern := "^" + alt + alt + `\s+\S+$`
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got := leadingPrograms(pattern)
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+
+	if len(got) != 64 {
+		t.Fatalf("leadingPrograms returned %d candidates, want 64", len(got))
+	}
+	const allocLimit = 2 << 20
+	if allocated > allocLimit {
+		t.Fatalf("leadingPrograms allocated %d bytes, want at most %d", allocated, allocLimit)
 	}
 }
 
