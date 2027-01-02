@@ -709,7 +709,11 @@ func concatTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 const maxProgramCandidates = 64
 
 func combineProgramPrefixes(prefixes, extensions []string) []string {
-	out := make([]string, 0, len(prefixes)*len(extensions))
+	capacity := len(prefixes) * len(extensions)
+	if capacity > maxProgramCandidates {
+		capacity = maxProgramCandidates
+	}
+	out := make([]string, 0, capacity)
 	bounded := len(prefixes) > 1 && len(extensions) > 1
 	for _, prefix := range prefixes {
 		for _, extension := range extensions {
