@@ -6,22 +6,10 @@ import (
 	"unicode"
 )
 
-// argumentProbeRunes are ordinary argument characters.  A character class that
-// matches every one of them is broad enough to stand in for any operand.
-var argumentProbeRunes = []rune{
-	'a', 'Z', '0', '-', '_', '.', '/', '=', ':', ',', '@', '%', '+', '~',
-}
-
-// metacharProbeRunes are shell syntax characters and separators.  A broad
-// class matches several of them; a narrow token class matches few or none.
-var metacharProbeRunes = []rune{
-	';', '|', '&', '$', '`', '"', '\'', '*', '?', '<', '>', '(', ')', '\\', ' ', '\t',
-}
-
-// openArgumentTail reports whether a whitelist pattern leaves its argument
-// tail open.  It parses the pattern and inspects the trailing structure, so
-// different spellings of the same looseness are judged alike.
-func openArgumentTail(raw string) bool {
+// parsedOpenArgumentTail reports whether a whitelist pattern leaves its
+// argument tail open.  It parses the pattern and inspects the trailing
+// structure, so different spellings of the same looseness are judged alike.
+func parsedOpenArgumentTail(raw string) bool {
 	parsed, err := syntax.Parse(strings.TrimSpace(raw), syntax.Perl)
 	if err != nil {
 		return false

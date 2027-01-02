@@ -106,9 +106,11 @@ Only an allow-list refusal can be requested:
 - The gateway parses the command and derives the proposed rule itself. The agent never supplies a rule or a pattern. The derived rule is the executable and literal arguments of the single command, with every regular-expression character quoted and anchored at both ends (`^...$`), the strictest pattern that admits only that command.
 - A filed request gets a random 128-bit identifier and is stored in a bounded pending list for that host: at most 64 pending requests per host. Filing the same normalized command for the same target host again while its request is pending returns the existing request ID and adds no entry; for a dynamic profile a different caller-named target host is a separate request. When the list is full, a new request is refused and no entry is added; existing pending requests stay. A normalized command longer than 1000 characters is refused as too long to request; the bound applies to the normalized text that is stored.
 - A dynamic profile requires the caller-named target host to have a pinned host key in `pinned_hosts`; a request naming an unpinned target is refused with the same local lookup the check tool uses and no request is filed.
-- Pending requests are kept in memory for the process lifetime; removing a host from the configuration drops its pending requests. A rule request call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the request call runs.
+- Pending requests are stored in `rule-requests.state` in the rule request state directory (`AEGIS_STATE_DIR`, default the `state` directory beside the configs directory; see [docs/operations.md](operations.md#deciding-pending-rule-requests)); removing a host from the configuration drops its pending requests and denials. A rule request call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the request call runs.
 - The answer names only the request ID (`AEGIS REQUEST FILED - request id: <id>`): no pattern of the profile, no neighbouring commands and nothing about the deciding person. On a host with `stealth_mode` enabled the request tool is not offered at all, and a direct call is refused without inspecting the command.
 - Every filed request writes an audit record with the caller, the configured host, the requested command, the derived rule and the request ID. For a dynamic profile it also carries `target_host` with the caller-named target host, whether or not `log_commands` is enabled.
+
+The operator decides pending requests with the gateway's own command (`aegis-ssh-mcp requests list|approve|deny`). Approving writes the rule into the host's profile, either the derived rule or an edited pattern the operator supplies, after checking it with the same strict loader the gateway uses: a rule that does not parse or is not anchored at both ends fails the approval and never lands, and the confirmation shows what the rule allows and its nearest refusals. Denying removes the request and remembers the denied command shape for that host for 24 hours, during which filing the same shape again is refused with `AEGIS BLOCKED - a rule request for this command was denied and cannot be filed again until the denial cooldown ends`. Both decisions are written to the gateway audit log with the deciding operator, the rule and the request ID. The whole flow, including how to undo an approval, is in [docs/operations.md](operations.md#deciding-pending-rule-requests).
 
 The approval target is a rule in the profile, not a one-time exception: once a request is approved and the rule is added to the profile, later calls go through the normal engine and no path around it is added. Approval authority stays with whoever operates the gateway, the same person who could edit the profile by hand. The request flow adds no notification channel and no new network surface. Profile evolution under human supervision is part of the product's scope. See [docs/security.md](security.md#requesting-a-rule-for-a-refused-command) for the trust model.
 
@@ -320,8 +322,8 @@ the command, and never refuses to start because of it.
 The checks are:
 
 1. `unrestricted-arguments` — a whitelist pattern leaves the argument tail
-   open: the parsed pattern ends in a quantified run that accepts an arbitrary
-   argument tail, or in an unlimited repeated operand group, so options and
+   open (`(\s+.*)?$`, `\s.*$`, a character-class run or an unlimited repeated
+   operand group, in any equivalent spelling or ordering), so options and
    operands the author did not review also pass.
    Tighter example: `^df(?: -h|-k|-T)?$`.
 2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
@@ -335,19 +337,19 @@ The checks are:
    program that reads or writes files, with no fixed absolute folder, so the
    caller can name any file the SSH account can reach. Tighter example:
    `^cat\s+/var/log/\S+$`.
-5. `program-launcher` — a whitelist pattern or executable allowlist names a
-   shell, interpreter, runner, service manager, container or cluster tool that
-   can start another program from its arguments, whether it is named bare or by
-   absolute path; the program it names runs with the same SSH access. Tighter
+5. `program-launcher` — the executable allowlist or a whitelist pattern names
+   a shell, interpreter, runner, service manager, container or cluster tool
+   that can start another program from its arguments; the program it names
+   runs with the same SSH access. A program token written as an absolute path
+   or a parenthesised alternation is judged by each name it can match. Tighter
    example: allow the specific program the host needs instead of the launcher,
    and use one exact command pattern.
-6. `file-writer` — a whitelist pattern or executable allowlist names a program
-   that can write or change files or host state (package managers, `tee`, `cp`,
-   `mv`, `rm`, `chmod`, `sed` and similar), whether it is named bare or by
-   absolute path, so the profile can change the host rather than
-   only inspect it. Tighter example: keep write-capable programs in an ops
-   profile that names each subcommand, or use a read-only profile on a host
-   that only needs inspection.
+6. `file-writer` — the executable allowlist or a whitelist pattern names a
+   program that can write or change files or host state (package managers,
+   `tee`, `cp`, `mv`, `rm`, `chmod`, `sed` and similar), so the profile can
+   change the host rather than only inspect it. Tighter example: keep
+   write-capable programs in an ops profile that names each subcommand, or
+   use a read-only profile on a host that only needs inspection.
 7. `sudo-open` — a whitelist pattern allows `sudo` without fixing the command
    it runs, so any program can run with elevated rights. Tighter example:
    `^sudo\s+/usr/bin/systemctl\s+restart\s+nginx\.service$`.

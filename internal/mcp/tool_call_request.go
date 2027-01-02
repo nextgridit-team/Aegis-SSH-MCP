@@ -143,6 +143,11 @@ func (call *toolCall) requestStoreFailure(err error) *callOutcome {
 		)
 	case errors.Is(err, rulerequest.ErrTextTooLong):
 		return call.requestTooLong()
+	case errors.Is(err, rulerequest.ErrDenied):
+		return call.requestNotFiled(
+			"rule request for this command was denied; requests for it are refused until the denial cooldown ends",
+			"AEGIS BLOCKED - a rule request for this command was denied and cannot be filed again until the denial cooldown ends",
+		)
 	default:
 		return call.requestNotFiled(
 			"rule request could not be stored",

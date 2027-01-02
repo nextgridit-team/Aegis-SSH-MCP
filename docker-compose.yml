@@ -27,6 +27,7 @@ services:
       AEGIS_TRANSPORT: sse
       AEGIS_CONFIGS_DIR: /configs
       AEGIS_RULES_DIR: /rules
+      AEGIS_STATE_DIR: /state
       AEGIS_SSE_ADDR: ":${AEGIS_SSE_PORT:-8443}"
       AEGIS_SSE_BASE_URL: ${AEGIS_SSE_BASE_URL:-http://localhost:8443}
       AEGIS_SSE_BASE_PATH: /mcp
@@ -67,6 +68,14 @@ services:
         source: ./keys
         target: /keys
         read_only: true
+
+      # Rule request state (pending requests and denial cooldowns).  This is
+      # the one writable mount: the gateway writes filed requests and reads
+      # operator decisions, and the operator's requests command shares it.
+      # Keep the folder mode 0700 on the host.
+      - type: bind
+        source: ./state
+        target: /state
 
       # Uncomment for HTTPS:
       # - type: bind

@@ -154,7 +154,9 @@ ausearch -k aegis_audit -ts recent -i
 
 **1. Take the request ID from the answer.** Every host tool answer carries the call's
 correlation ID in `structuredContent.correlation_id`, and, for protocol versions
-before `2025-06-18`, as a `[request id: <id>]` line. Copy the 32-hex value.
+before `2025-06-18`, as a `[request id: <id>]` line; a rule request answer uses
+`[correlation id: <id>]` for that line instead, because its filed line already
+names the request's own ID. Copy the 32-hex value.
 
 **2. Find the record in the gateway log.**
 

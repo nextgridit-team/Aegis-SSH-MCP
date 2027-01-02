@@ -142,7 +142,9 @@ of patterns.
 Every answer to a host tool call also carries that call's correlation ID: in
 the MCP answer's `structuredContent.correlation_id`, and as a short
 `[request id: <id>]` line at the end of the text for clients on a protocol
-version before `2025-06-18`. Search the audit log for the value to find the
+version before `2025-06-18` (a rule request answer uses `[correlation id: <id>]`
+for that line instead, because its filed line already names the request's own
+ID). Search the audit log for the value to find the
 record for an answer. A refused call whose record was counted into a summary
 record has no record of its own, so its request ID appears only in the answer.
 
