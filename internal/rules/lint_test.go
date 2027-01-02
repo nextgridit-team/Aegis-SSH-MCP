@@ -67,6 +67,36 @@ func TestLooseRulesReportEachCheckAndAcceptTightNeighbours(t *testing.T) {
 			tight: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`,
 		},
 		{
+			name:  "unrestricted arguments character class",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+[\\s\\S]*$"]}`,
+			tight: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`,
+		},
+		{
+			name:  "unrestricted arguments negated class",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+[^ ]*$"]}`,
+			tight: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`,
+		},
+		{
+			name:  "unrestricted arguments lazy optional tail",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat(?:\\s.*?)?$"]}`,
+			tight: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat(?: -h)?$"]}`,
+		},
+		{
+			name:  "unrestricted arguments repeated token class",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+\\S{1,}$"]}`,
+			tight: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`,
+		},
+		{
+			name:  "unrestricted arguments open class repeat",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+.{1,}$"]}`,
+			tight: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`,
+		},
+		{
 			name:  "unanchored pattern",
 			rule:  RuleUnanchoredPattern,
 			loose: `{"profile_name":"p","executable_whitelist_regex":["^df$"],"whitelist_regex":["^df\\s+-h"]}`,
@@ -101,6 +131,24 @@ func TestLooseRulesReportEachCheckAndAcceptTightNeighbours(t *testing.T) {
 			rule:  RuleSudoOpen,
 			loose: `{"profile_name":"p","executable_whitelist_regex":["^sudo$"],"whitelist_regex":["^sudo\\s+\\S+$"]}`,
 			tight: `{"profile_name":"p","executable_whitelist_regex":["^sudo$"],"whitelist_regex":["^sudo\\s+/usr/bin/systemctl\\s+status\\s+nginx$"]}`,
+		},
+		{
+			name:  "program launcher absolute path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^/usr/bin/env\\s+\\S+$"]}`,
+			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname$"]}`,
+		},
+		{
+			name:  "file writer absolute path",
+			rule:  RuleFileWriter,
+			loose: `{"profile_name":"p","whitelist_regex":["^/bin/cp\\s+\\S+$"]}`,
+			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname$"]}`,
+		},
+		{
+			name:  "program launcher absolute executable path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^/usr/bin/python3$"],"whitelist_regex":["^/usr/bin/python3$"]}`,
+			tight: `{"profile_name":"p","executable_whitelist_regex":["^/usr/bin/hostname$"],"whitelist_regex":["^/usr/bin/hostname$"]}`,
 		},
 	}
 

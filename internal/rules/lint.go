@@ -115,7 +115,6 @@ func IsLintRule(rule string) bool {
 
 var (
 	inlineFlagPrefix      = regexp.MustCompile(`^\(\?[imsU-]+\)`)
-	openWildcardTail      = regexp.MustCompile(`(?:\\s\+?)?(?:\.\*|\.\+)\)?[?*+]?$`)
 	genericOperandTokens  = regexp.MustCompile(`(?:\\S\+|\\S\*|\[\^\\s\]\+|\[\^ \]\+|\.\*)`)
 	absoluteFolderPattern = regexp.MustCompile(`/[A-Za-z0-9_.-]`)
 )
@@ -261,7 +260,15 @@ func (c *looseRuleCollector) lintExecutableList() {
 			c.add(RuleProgramLauncher, raw, program)
 			continue
 		}
+		if program := leadingProgram(raw); firstMatchingProgramName(program, launcherPrograms) {
+			c.add(RuleProgramLauncher, raw, program)
+			continue
+		}
 		if program := firstMatchingProgram(re, writerPrograms); program != "" {
+			c.add(RuleFileWriter, raw, program)
+			continue
+		}
+		if program := leadingProgram(raw); firstMatchingProgramName(program, writerPrograms) {
 			c.add(RuleFileWriter, raw, program)
 		}
 	}
@@ -321,41 +328,23 @@ func anchoredPattern(raw string) bool {
 	return strings.HasPrefix(value, "^") && strings.HasSuffix(value, "$")
 }
 
-func openArgumentTail(raw string) bool {
-	body := strings.TrimSuffix(strings.TrimSpace(raw), "$")
-	if openWildcardTail.MatchString(body) {
-		return true
-	}
-	return repeatedOperandTail(body)
-}
-
-func repeatedOperandTail(body string) bool {
-	core := strings.TrimSuffix(strings.TrimSuffix(body, "*"), "+")
-	if !strings.HasSuffix(core, ")") {
-		return false
-	}
-	open := strings.LastIndex(core, "(")
-	if open < 0 {
-		return false
-	}
-	inner := core[open+1 : len(core)-1]
-	inner = strings.TrimPrefix(inner, "?:")
-	switch inner {
-	case `\s+\S+`, `\s\S+`, `\s+[^\s]+`, `\s[^\s]+`:
-		return true
-	}
-	return false
-}
-
 func leadingProgram(raw string) string {
 	value := strings.TrimSpace(raw)
 	value = inlineFlagPrefix.ReplaceAllString(value, "")
 	value = strings.TrimPrefix(value, "^")
 	end := 0
-	for end < len(value) && isProgramNameByte(value[end]) {
+	for end < len(value) && isProgramPathByte(value[end]) {
 		end++
 	}
-	return value[:end]
+	token := value[:end]
+	if slash := strings.LastIndexByte(token, '/'); slash >= 0 {
+		return token[slash+1:]
+	}
+	return token
+}
+
+func isProgramPathByte(b byte) bool {
+	return b == '/' || isProgramNameByte(b)
 }
 
 func isProgramNameByte(b byte) bool {
