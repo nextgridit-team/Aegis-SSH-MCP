@@ -67,6 +67,14 @@ type Entry struct {
 	// ExitCode is the remote command exit status for executed commands.
 	ExitCode   int   `json:"exit_code,omitempty"`
 	DurationMs int64 `json:"duration_ms"`
+
+	// RequestIDDelivery is present on a PASS record for a host config that
+	// sets send_request_id: "accepted" when the server accepted the
+	// AEGIS_REQ environment variable carrying the call's request ID, or
+	// "refused" when it did not.  It is omitted when the request ID was
+	// not sent.
+	RequestIDDelivery string `json:"request_id_delivery,omitempty"`
+
 	// StealthMode is true when the Aegis filter returned a honeypot response
 	// instead of a real error.
 	StealthMode bool `json:"stealth_mode,omitempty"`
@@ -74,6 +82,17 @@ type Entry struct {
 	// without an individual record, and holds how many refused calls the
 	// record stands for.  It is omitted on every other record.
 	Repeated int `json:"repeated,omitempty"`
+	// RuleRequest is true on a record for a rule request filed through the
+	// per-host request tool.
+	RuleRequest bool `json:"rule_request,omitempty"`
+	// RequestID is the random identifier of a filed rule request.
+	RequestID string `json:"request_id,omitempty"`
+	// RequestedCommand is the normalized command text a rule request asks to
+	// allow.  It is written on rule request records only.
+	RequestedCommand string `json:"requested_command,omitempty"`
+	// DerivedRule is the anchored allow-list pattern the gateway derived for
+	// a rule request.
+	DerivedRule string `json:"derived_rule,omitempty"`
 }
 
 // Logger serialises audit entries as newline-delimited JSON to a writer

@@ -15,7 +15,7 @@ Aegis enforces multiple clear trust boundaries to isolate clients, the gateway i
 |   AI Agent/LLM    |
 +---------+---------+
           |
-          | Boundary 1: API Token + TLS (SSE)
+          | Boundary 1: API Token + TLS (HTTP) + Origin check
           v
 +-------------------+
 |   Aegis Gateway   | <-- Hardened Distroless Sandbox (Boundary 3)
@@ -29,9 +29,10 @@ Aegis enforces multiple clear trust boundaries to isolate clients, the gateway i
 ```
 
 ### Boundary 1: Client to Aegis Gateway
-- **Authentication**: Access to Aegis SSE (Server-Sent Events) endpoints requires a Bearer Authorization Token configured in `api_keys` on a per-host basis. 
-- **Encryption**: Transport security (HTTPS/TLS) is mandatory for anything other than a same-machine client. The shipped Compose file publishes the SSE port on `127.0.0.1` only and leaves TLS disabled; to serve LAN clients, enable TLS with a certificate in `/certs` (or terminate TLS at a reverse proxy) and publish to a specific LAN address. Cleartext SSE must never be published beyond loopback, because bearer tokens and command output travel in it.
-- **Tenant Isolation**: Each host configuration file behaves as a separate endpoint and authentication boundary. An API key for one host alias cannot access or execute commands on another.
+- **Authentication**: Access to the Aegis HTTP endpoints requires a Bearer Authorization Token configured in `api_keys` on a per-host basis. Both the Streamable HTTP endpoint (`/mcp/<alias>/http`) and the legacy SSE endpoints (`/mcp/<alias>/sse`, `/mcp/<alias>/message`) use the same bearer check. Streamable HTTP requires the token on every request; a session ID alone gives no access.
+- **Encryption**: Transport security (HTTPS/TLS) is mandatory for anything other than a same-machine client. The shipped Compose file publishes the port on `127.0.0.1` only and leaves TLS disabled; to serve LAN clients, enable TLS with a certificate in `/certs` (or terminate TLS at a reverse proxy) and publish to a specific LAN address. Cleartext HTTP must never be published beyond loopback, because bearer tokens and command output travel in it.
+- **Origin validation**: Every request that carries an `Origin` header (as browser requests do) must name an allowed origin: the origin of `AEGIS_SSE_BASE_URL` or an origin listed in `AEGIS_SSE_ALLOWED_ORIGINS`. Any other, malformed or `null` origin is answered `403 Forbidden` before authentication, which blocks DNS-rebinding pages from driving a loopback-published gateway. A same-origin page or a listed browser origin receives matching CORS headers; non-browser clients send no `Origin` header and are unaffected. Browser clients that relied on the previous wildcard CORS headers must add their origin to `AEGIS_SSE_ALLOWED_ORIGINS`.
+- **Tenant Isolation**: Each host configuration file behaves as a separate endpoint and authentication boundary. An API key for one host alias cannot access or execute commands on another. A Streamable HTTP session is bound to the host alias and caller token that created it.
 
 ### Boundary 2: Aegis to Remote Host
 - **Authentication**: Aegis connects using standard, secure SSH protocols with strong authentication (Ed25519/RSA private keys or password auth).
@@ -108,6 +109,22 @@ A check is recorded as an audit entry marked with `check: true`; its `decision` 
 
 A check call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the check itself runs. A check over a limit is refused with the same refusal a real call gives.
 
+### Requesting a rule for a refused command
+
+Each host config also exposes a per-host request tool named `aegis_request_<alias>` beside the command and check tools. It takes the command text (and the same target and reason arguments as the other host tools) and lets an agent ask for a rule when a command is refused because it matches no allow-list entry.
+
+Only that refusal can be requested. A command that matched a blacklist entry, failed the parent-directory operand check, was refused by a pipeline filter rule or did not parse is refused with no request filed: there is no path to ask a person about an explicitly forbidden command. A command that is already allowed files nothing either. A piped command is refused with no request filed (`AEGIS BLOCKED - piped commands cannot be requested; request the first command by itself`): the derived rule is one anchored pattern while a full-command whitelist matches only the first pipeline segment, so approving a rule for a piped command would admit more than the requested command; the first command by itself can still be requested.
+
+The gateway derives the proposed rule itself from the parsed command; the agent never supplies a rule or a pattern. The rule is the executable and literal arguments of the single command, with every regular-expression character quoted, anchored at both ends (`^...$`): the strictest allow-list pattern that admits only that command. For a dynamic profile the caller-named target host must be in `pinned_hosts`: a request naming an unpinned target is refused with the same local map lookup the check tool uses, before the command is parsed, and no request is filed.
+
+A filed request gets a random 128-bit identifier and is stored in a bounded pending list for that host. The list holds at most 64 pending requests per host. Filing the same normalized command for the same target host again while its request is pending returns the existing request ID and adds no entry; for a dynamic profile a different caller-named target host is a separate request. When the list is full, a new request is refused with `AEGIS BLOCKED - pending rule request list for this host is full; no request was filed` and no entry is added; existing pending requests stay. A normalized command longer than 1000 characters is refused as too long to request; the bound applies to the normalized command text that is stored. Pending requests live in memory for the process lifetime; a host removed from the configuration loses its pending requests.
+
+A rule request call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the request call runs. A request over a limit is refused with the same refusal a real call gives.
+
+The answer to the agent names only the request ID (`AEGIS REQUEST FILED - request id: <id>`): no pattern of the profile, no neighbouring commands and nothing about the deciding person. On a host with `stealth_mode` enabled the request tool is not offered at all, and a direct call is refused without inspecting the command (`AEGIS BLOCKED - rule requests are not available for this host`), so the flow cannot reveal that a refusal happened.
+
+Every filed request writes one audit record carrying the caller (`actor`), the configured host (`configured_host`), the requested command (`requested_command`), the derived rule (`derived_rule`) and the request ID (`request_id`), marked with `"rule_request": true`. For a dynamic profile the record also carries `target_host` with the caller-named target host, whether or not `log_commands` is enabled, redacted with the host's `redaction_patterns` when redaction is on. Because a person has to read the request, rule request records always include the requested command and derived rule, whether or not `log_commands` is enabled; both are redacted with the host's `redaction_patterns` when redaction is enabled, so enable `redaction_enabled` with patterns covering the secrets requests may carry. Filed rule request records are always written in full rather than counted into a refusal summary. The trust model keeps approval authority with whoever operates the gateway, the same person who could edit the profile by hand. This flow adds no notification channel and no new network surface. Profile evolution under human supervision is part of the product's scope.
+
 ---
 
 ## 3. Hardened Distroless ("Scratch") Environment
@@ -167,9 +184,11 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 - `operation_class` — the validated executable name (for example `uptime`) when the rule profile accepted the executable, or `unclassified` when the request failed before parsing or the executable was not accepted
 - `agent_reason` — the caller-supplied claim explaining why the command was sent, when one was provided
 - `command` — present only when the host sets `"log_commands": true`; the normalized command text that was checked or sent, or the cleaned received text when it could not be parsed
-- `target_host` — present only for a dynamic profile with `"log_commands": true`; the requested target host
+- `target_host` — present for a dynamic profile with `"log_commands": true` on command and check records, and on a filed rule request record whether or not `log_commands` is enabled; the requested target host
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `check` — `true` on a record for a command check from `aegis_check_<alias>`; omitted on records for real command calls. A check record has `decision` `PASS` when the command would be allowed and `FAIL` when it would be refused
+- `rule_request`, `request_id`, `requested_command`, `derived_rule` — on a record for a filed rule request from `aegis_request_<alias>`, holding the derived anchored rule, the normalized command, the random request ID and `"rule_request": true`; `requested_command` and `derived_rule` are redacted with the host's patterns when redaction is on
+- `request_id_delivery` — present on the `PASS` record of an executed command for a host that sets `send_request_id`: `accepted` when the server accepted the `AEGIS_REQ` environment variable, `refused` when it did not; omitted when the request ID was not sent
 - `duration_ms`, and `exit_code` when a command exited non-zero
 - `repeated` — present only on a refusal summary record (see [Bounded refusal records](#bounded-refusal-records)); how many refused calls the record counts
 
@@ -219,13 +238,45 @@ when the server stops, any count still held back is written as one summary
 record.
 
 Records with any other decision (`PASS`, `ERROR`, `CANCELLED`), records for
-allowed command checks and gateway lifecycle records are written in full, one
+allowed command checks, filed rule request records (which carry a
+`request_id`) and gateway lifecycle records are written in full, one
 per call, as before. Each caller and host pair has its own budget, and a
 refused call recorded in full keeps its usual fields and its `correlation_id`.
 
 By default the record deliberately omits the raw command, its arguments and the command output. Those can contain credentials, customer data or response content that must not be copied into a log aggregator. Failure reasons are bounded to 300 characters and never echo argument values, so a synthetic secret placed in a command argument or returned in output does not appear in the audit stream.
 
 Gateway lifecycle events such as configuration and rule reloads are recorded separately under the `aegis-system` actor.
+
+### Sending the request ID to the server
+
+A host config can set `"send_request_id": true` (off by default) to send the
+call's `correlation_id` to the server with the SSH session as the environment
+variable `AEGIS_REQ`. Aegis uses the SSH protocol's own environment request
+before the command starts, so the command text is never changed: no prefix, no
+wrapper and no extra shell. The variable carries only the request ID — never
+the reason, the caller, a token or the host name — and the gateway does not
+offer any value that is not a plain token.
+
+The server must allow the variable in its `sshd_config`:
+
+```text
+AcceptEnv AEGIS_REQ
+```
+
+and reload its SSH service. A server that does not accept the variable answers
+the request with a refusal; the command still runs, and the audit record adds
+`"request_id_delivery": "refused"` so the record never looks accepted when it
+was not. When the server accepts the variable the record adds
+`"request_id_delivery": "accepted"`. The environment request is part of session
+setup, so it is bounded by `timeout_seconds` and by caller cancellation, and a
+command check never connects or sends it.
+
+What the variable proves, and what not: inside the command's environment it
+links what the machine did to the gateway's audit record for that call, which
+is what a log search or an `auditd` rule on `execve` needs. It does not prove
+the command came through Aegis: a person with access to the server can set
+`AEGIS_REQ` as well, and the value identifies only the request, not the caller
+or the agent's reason. Use it to correlate, not to authorize.
 
 ### Optional Copy to a Syslog Receiver
 
@@ -264,7 +315,11 @@ Redaction patterns are a safety net, not a guarantee; review them against the co
 Every host tool takes a `reason` argument: one short sentence about the goal of the command, for example "Check whether the disk is full, because the backup failed". It is required by default, and a call without one (or with an empty one) is refused before any connection is made. Its value is untrusted text recorded as a claim only: it never changes the allow/refuse decision and is never sent to the remote host. Before it is logged it is normalized to one line, capped at 300 characters, with line breaks, control characters and other characters that render no visible glyph (including Unicode format characters, variation selectors, fillers and combining marks that do not follow a base character) flattened to spaces, and written as a JSON string value so it cannot forge a second audit record. A reason that contains no visible character counts as empty and is refused when a reason is required. When `redaction_enabled` is on, the host's `redaction_patterns` run over the complete reason both as received and in its cleaned one-line form before it is shortened, so a cut cannot leave part of a secret behind; if redaction fails the reason is omitted from the audit record instead of being written unredacted, and a host that requires a reason refuses the call before any connection. For existing installations whose clients send fixed calls without a reason, set `"require_reason": false` in that host's config to make the argument optional; the change applies on reload.
 
 ### Caller Isolation and Revocation
-Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every SSE request. Authentication is required for every well-formed SSE endpoint path, whether or not that path names a configured host: a request without a valid bearer token receives the same authentication response for an unknown alias as for a configured one, and only paths outside the `/<base-path>/<alias>/(sse|message)` shape return `404`. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its SSE session was established earlier.
+Each host config owns its own `api_keys` list. A bearer token belongs to exactly one host alias, is rejected on every other endpoint, and is re-validated against the live config on every HTTP request. Authentication is required for every well-formed endpoint path, whether or not that path names a configured host: a request without a valid bearer token receives the same authentication response for an unknown alias as for a configured one, and only paths outside the `/<base-path>/<alias>/(http|sse|message)` shape return `404`. To revoke a caller, remove the token from the config file; the file watcher resyncs the registry and the next request using that token is rejected with `invalid bearer token`, even if its session was established earlier.
+
+Streamable HTTP sessions add two bindings. Every request must present the bearer token for the same host alias, and the session ID is bound to the caller token that created it: a session ID alone, another host's key, or another key of the same host is refused (`404 Invalid session ID` for a session owned by a different caller). `DELETE` ends the session and later requests carrying that ID receive `404`. A Streamable HTTP session ID is not accepted by the legacy SSE message endpoint, and legacy SSE session authorization behavior is unchanged.
+
+Streamable HTTP transport resources are bounded so a caller cannot hold the gateway open indefinitely: at most `64` concurrent sessions per host endpoint (a further `initialize` receives `503 Service Unavailable` with `Retry-After: 30`), idle sessions expire after `30` minutes, held listening streams end when their session expires or the server shuts down, POST bodies are capped at `1 MiB` (`413 Request Entity Too Large`), and the listener uses a `10s` header read timeout and a `120s` idle keep-alive timeout. Legacy SSE message POST bodies remain bounded by the MCP SDK default (`4 MiB`).
 
 ### Output Limits
 Every host config has a per-stream capture cap, `max_output_bytes` (default `65536`, maximum `16777216`). Output beyond the cap is discarded at capture time instead of buffered, and the tool response is marked with the matching truncation notice (`[stdout truncated at the configured output limit]` or `[stderr truncated at the configured output limit]`). This keeps a chatty or hostile command from exhausting gateway memory or flooding the model context.
@@ -272,10 +327,10 @@ Every host config has a per-stream capture cap, `max_output_bytes` (default `655
 ### Command Rate and Concurrency Limits
 A confused or taken over agent could otherwise open as many SSH sessions as it likes on a host. Each host config bounds the commands one caller key may send: `max_commands_per_minute` (default `30`) counts the attempts for that host in a rolling minute, and `max_concurrent_commands` (default `4`) counts the commands running at the same time. The count belongs to one caller key and one host config, so two tokens on the same host have separate budgets; a dynamic profile keeps one count per profile and caller key rather than per caller-supplied target host, so a target name cannot create new counters. Every attempt that passes the caller authorization and host registry checks counts, including a command the parser rejects or the rule profile refuses, so a caller cannot learn what is allowed without spending its budget. An attempt refused for a missing or unrecognized bearer token, a token used against another host's endpoint, or a host that is no longer configured is decided before the limit state is read, so such attempts cannot grow the gateway's memory; an idle counter expires with the rolling minute.
 
-A command over a limit is refused at once and never waits in a queue. The answer and the single audit record for that attempt name the limit (`max_commands_per_minute` or `max_concurrent_commands`) and how long to wait: for the per-minute limit, the time until the oldest counted attempt leaves the window; for the concurrent limit, at most the time the longest running command may still run under `command_timeout_seconds`. The record has decision `FAIL` and operation class `unclassified`. A running command keeps its place until it ends and returns it on every path: an answer, an execution error, a cancellation and a command time limit. Both the counts and the running commands survive a configuration reload; a new value applies to the next call. The limits apply to the host command tools and to the host check tools: a check call runs the same ordered checks, so it spends the caller's per-minute budget and is subject to the concurrent limit, holding a running place only while the check itself runs. `aegis_status` is the only tool that is not counted; it makes no SSH connection and neither limit applies to it.
+A command over a limit is refused at once and never waits in a queue. The answer and the single audit record for that attempt name the limit (`max_commands_per_minute` or `max_concurrent_commands`) and how long to wait: for the per-minute limit, the time until the oldest counted attempt leaves the window; for the concurrent limit, at most the time the longest running command may still run under `command_timeout_seconds`. The record has decision `FAIL` and operation class `unclassified`. A running command keeps its place until it ends and returns it on every path: an answer, an execution error, a cancellation and a command time limit. Both the counts and the running commands survive a configuration reload; a new value applies to the next call. The limits apply to the host command tools, the host check tools and the rule request tools: a check call or a rule request call runs the same ordered checks, so it spends the caller's per-minute budget and is subject to the concurrent limit, holding a running place only while that call runs. `aegis_status` is the only tool that is not counted; it makes no SSH connection and neither limit applies to it.
 
 ### Cancellation
-When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. The audit record for that attempt is written with decision `CANCELLED`. Connection setup is bounded by `timeout_seconds`, and an in-progress command is bounded by `command_timeout_seconds` (default `30`), so an unresponsive peer or a command that never ends cannot hold a call or its resources indefinitely.
+When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. This holds for both transports: a Streamable HTTP POST that is closed while the command runs, and an SSE client whose event stream is closed, cancel the running command. The audit record for that attempt is written with decision `CANCELLED`. Connection setup is bounded by `timeout_seconds`, and an in-progress command is bounded by `command_timeout_seconds` (default `30`), so an unresponsive peer or a command that never ends cannot hold a call or its resources indefinitely.
 
 ### Output Redaction
 To prevent sensitive information (such as database credentials, API keys, or private system keys) from being returned to the AI model or client, Aegis supports **regex-based output redaction**:
@@ -293,7 +348,7 @@ The shipped `docker-compose.yml` is written so the first install is closed by de
 
 | Setting | Shipped value | Why |
 | :--- | :--- | :--- |
-| `ports` | `127.0.0.1:8443:8443` | The SSE listener is reachable only from the Docker host. Publishing `8443:8443` would expose cleartext bearer tokens to every interface. |
+| `ports` | `127.0.0.1:8443:8443` | The HTTP listener is reachable only from the Docker host. Publishing `8443:8443` would expose cleartext bearer tokens to every interface. |
 | `AEGIS_SSE_DISABLE_TLS` | `"true"` | Accepted only because the port is loopback-only. Set to `"false"` with a certificate before publishing to a LAN address or reverse proxy. |
 | `cap_drop` / `no-new-privileges` / `read_only` | `ALL`, enabled, enabled | The runtime container starts with no capabilities, cannot gain privileges, and has a read-only root filesystem with a small `/tmp` tmpfs. |
 
@@ -316,6 +371,8 @@ A fresh checkout gives the example config `0644`; tighten it before use:
 chmod 600 configs/*.json
 chmod 600 keys/* 2>/dev/null || true
 ```
+
+The optional first-start setup (`AEGIS_SETUP`) creates the host config and SSH key as `0600` and its directories as `0700` under the container user, and never replaces a file that already exists; see [operations.md](operations.md#first-start-from-container-settings).
 
 Verify the modes on the host:
 

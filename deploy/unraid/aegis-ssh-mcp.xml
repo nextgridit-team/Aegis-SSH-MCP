@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>aegis-ssh-mcp</Name>
+  <Repository>ghcr.io/nextgridit-team/aegis-ssh-mcp:latest</Repository>
+  <Registry>https://github.com/nextgridit-team/Aegis-SSH-MCP/pkgs/container/aegis-ssh-mcp</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/nextgridit-team/Aegis-SSH-MCP/issues</Support>
+  <Project>https://github.com/nextgridit-team/Aegis-SSH-MCP</Project>
+  <ReadMe>https://github.com/nextgridit-team/Aegis-SSH-MCP/blob/main/docs/unraid.md</ReadMe>
+  <Overview>Aegis-SSH-MCP gives an AI agent a limited way to run approved commands on Linux hosts over SSH. It checks every command against a rule profile, opens one short-lived SSH session only when the command is allowed, returns the output and disconnects. There is no web page: fill in the host settings below, start the container, then add the generated public key to the host and read the bearer token from appdata. Follow the short guide before you install.</Overview>
+  <Category>Security: Network:Management</Category>
+  <License>MIT</License>
+  <Beta>true</Beta>
+  <ExtraSearchTerms>ssh mcp ai agent gateway automation server</ExtraSearchTerms>
+  <Icon>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/aegis-ssh-mcp.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/templates/aegis-ssh-mcp.xml</TemplateURL>
+  <ExtraParams>--user=99:100 --read-only --tmpfs=/tmp:rw,noexec,nosuid,size=10m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges:true --restart=unless-stopped --stop-timeout=25 --log-driver=json-file --log-opt max-size=50m --log-opt max-file=5</ExtraParams>
+  <Config Name="MCP port" Target="8443" Default="8443" Mode="tcp" Description="HTTPS port for MCP clients. Keep it inside your home network: do not forward it on your router. Connect with TLS or a VPN." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/aegis-ssh-mcp" Mode="rw" Description="Holds the host settings, bearer token, SSH key and TLS certificate. Back it up: anyone who can read this folder can use the gateway. The image runs as 65532; this template runs it as Unraid's usual 99:100 and the files inside are readable only by that user." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Host name" Target="AEGIS_SETUP_HOST_NAME" Default="" Mode="" Description="Short name for your first SSH host, used in the tool name and endpoint: 1 to 32 lowercase letters, digits or hyphens, for example web-01. Leave it empty after first start if you manage the config file by hand." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Host address" Target="AEGIS_SETUP_HOST_ADDRESS" Default="" Mode="" Description="Hostname or IP address of your first SSH host, for example 192.0.2.10." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="SSH user" Target="AEGIS_SETUP_SSH_USER" Default="" Mode="" Description="SSH user on the first host, for example ops." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="SSH port" Target="AEGIS_SETUP_SSH_PORT" Default="22" Mode="" Description="SSH port on the first host." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Host key fingerprint" Target="AEGIS_SETUP_HOST_FINGERPRINT" Default="" Mode="" Description="Pinned SHA256 host key fingerprint. Read it on the host console with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub. Aegis refuses to trust an unknown host key." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Rule profile" Target="AEGIS_SETUP_PROFILE" Default="readonly-safe" Mode="" Description="Bundled rule profile for the first host. readonly-safe only runs read-only commands; other profiles such as debian-ops allow more." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Client address" Target="AEGIS_SSE_BASE_URL" Default="" Mode="" Description="Address your MCP client uses to reach this gateway, including https:// and the port, for example https://192.0.2.10:8443. The certificate made at first start covers this name." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Transport" Target="AEGIS_TRANSPORT" Default="sse" Mode="" Description="MCP transport. Keep sse for this container." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="First-start setup" Target="AEGIS_SETUP" Default="true" Mode="" Description="Create the first host config, SSH key, bearer token and TLS certificate when they are missing. Existing files are never replaced." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="Configs directory" Target="AEGIS_CONFIGS_DIR" Default="/config/configs" Mode="" Description="Host config directory inside the container." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="Keys directory" Target="AEGIS_KEYS_DIR" Default="/config/keys" Mode="" Description="SSH key directory inside the container." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="Rules directory" Target="AEGIS_RULES_DIR" Default="/rules" Mode="" Description="Bundled rule profile directory inside the image." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="TLS certificate file" Target="AEGIS_SSE_TLS_CERT_FILE" Default="/config/certs/tls.crt" Mode="" Description="Certificate file inside the container. Replace it and the key with your own certificate any time." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="TLS key file" Target="AEGIS_SSE_TLS_KEY_FILE" Default="/config/certs/tls.key" Mode="" Description="Private key file inside the container. Keep it readable only by the container user." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+</Container>

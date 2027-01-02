@@ -18,6 +18,7 @@ import (
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
 	"aegis-ssh-mcp/internal/limit"
+	"aegis-ssh-mcp/internal/rulerequest"
 	"aegis-ssh-mcp/internal/rules"
 	sshexec "aegis-ssh-mcp/internal/ssh"
 	"aegis-ssh-mcp/internal/version"
@@ -40,20 +41,27 @@ type AegisServer struct {
 	// across config reloads.
 	refusals *refusalRecorder
 
+	// ruleRequests keeps the bounded pending rule request list per host.  It
+	// is created with the server and kept across config reloads; a removed
+	// host's pending requests are dropped.
+	ruleRequests *rulerequest.Store
+
 	watcher    *fsnotify.Watcher
 	configsDir string
 	rulesDir   string
 
-	mu            sync.RWMutex
-	configs       map[string]*config.HostConfig
-	apiKeyAliases map[string]string
-	pathAliases   map[string]string
-	sseServers    map[string]http.Handler
-	sessionAccess map[string]accessContext
-	httpSrv       *http.Server
-	sseCfg        *SSEConfig
-	stopCh        chan struct{}
-	stopOnce      sync.Once
+	mu                sync.RWMutex
+	configs           map[string]*config.HostConfig
+	apiKeyAliases     map[string]string
+	pathAliases       map[string]string
+	sseServers        map[string]http.Handler
+	streamableServers map[string]*streamableHostHandler
+	sessionAccess     map[string]accessContext
+	originPolicy      originPolicy
+	httpSrv           *http.Server
+	sseCfg            *SSEConfig
+	stopCh            chan struct{}
+	stopOnce          sync.Once
 }
 
 // NewAegisServer builds the full server stack and loads the initial config state.
@@ -83,20 +91,22 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	}
 
 	a := &AegisServer{
-		mcpSrv:        mcpSrv,
-		ruleEngine:    ruleEngine,
-		logger:        logger,
-		limits:        limit.NewGuard(nil),
-		refusals:      newRefusalRecorder(nil),
-		watcher:       watcher,
-		configsDir:    configsDir,
-		rulesDir:      rulesDir,
-		configs:       make(map[string]*config.HostConfig),
-		apiKeyAliases: make(map[string]string),
-		pathAliases:   make(map[string]string),
-		sseServers:    make(map[string]http.Handler),
-		sessionAccess: make(map[string]accessContext),
-		stopCh:        make(chan struct{}),
+		mcpSrv:            mcpSrv,
+		ruleEngine:        ruleEngine,
+		logger:            logger,
+		limits:            limit.NewGuard(nil),
+		refusals:          newRefusalRecorder(nil),
+		ruleRequests:      rulerequest.NewStore(),
+		watcher:           watcher,
+		configsDir:        configsDir,
+		rulesDir:          rulesDir,
+		configs:           make(map[string]*config.HostConfig),
+		apiKeyAliases:     make(map[string]string),
+		pathAliases:       make(map[string]string),
+		sseServers:        make(map[string]http.Handler),
+		streamableServers: make(map[string]*streamableHostHandler),
+		sessionAccess:     make(map[string]accessContext),
+		stopCh:            make(chan struct{}),
 	}
 
 	hooks.AddAfterListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
@@ -114,6 +124,9 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	})
 
 	hooks.AddOnRegisterSession(func(ctx context.Context, session server.ClientSession) {
+		if !isSSESessionContext(ctx) {
+			return
+		}
 		access, ok := accessFromContext(ctx)
 		if !ok {
 			return
@@ -156,6 +169,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 func (a *AegisServer) Stop() {
 	a.stopOnce.Do(func() {
 		close(a.stopCh)
+		a.stopStreamableHandlers()
 		a.mu.RLock()
 		httpSrv := a.httpSrv
 		a.mu.RUnlock()
@@ -215,6 +229,31 @@ func (a *AegisServer) checkToolDescription(cfg *config.HostConfig) string {
 	)
 }
 
+// requestToolDescription is the description of the per-host rule request
+// tool.  It states that only a refusal from matching no allow-list entry can
+// be requested, that the gateway derives the proposed rule, that the answer
+// carries only a request ID, and that nothing is opened or run.
+func (a *AegisServer) requestToolDescription(cfg *config.HostConfig) string {
+	if cfg.ConfigType == config.ConfigTypeDynamic {
+		return fmt.Sprintf(
+			"[Aegis] File a rule request on a caller-provided SSH host using dynamic profile %q (%s@<host>:%d) and rule profile %q for a command refused because it matches no allow-list entry. The gateway derives the proposed rule from the command; the agent supplies no rule. The answer names only the request ID. No SSH connection is opened, no name is resolved and nothing runs.",
+			cfg.Alias,
+			cfg.SSHUser,
+			cfg.SSHPort,
+			cfg.RuleProfile,
+		)
+	}
+
+	return fmt.Sprintf(
+		"[Aegis] File a rule request on host %q (%s@%s:%d) under rule profile %q for a command refused because it matches no allow-list entry. The gateway derives the proposed rule from the command; the agent supplies no rule. The answer names only the request ID. No SSH connection is opened, no name is resolved and nothing runs.",
+		cfg.Alias,
+		cfg.SSHUser,
+		cfg.HostIP,
+		cfg.SSHPort,
+		cfg.RuleProfile,
+	)
+}
+
 // syncConfigs rescans the configs directory and applies any adds, updates,
 // or removals to the in-memory registry and the MCP tool list.
 func (a *AegisServer) syncConfigs() error {
@@ -233,7 +272,11 @@ func (a *AegisServer) syncConfigs() error {
 	removed := a.applyConfigState(cfgs, apiKeyAliases, pathAliases)
 	a.mu.Unlock()
 
+	a.closeStreamableHosts(removed)
 	a.applyToolChanges(previous, cfgs, removed)
+	for _, alias := range removed {
+		a.ruleRequests.DropHost(alias)
+	}
 	a.warnUnredactedCommandLogging(cfgs)
 	return nil
 }
@@ -403,6 +446,10 @@ func checkToolNameForAlias(alias string) string {
 	return "aegis_check_" + sanitizeAlias(alias)
 }
 
+func requestToolNameForAlias(alias string) string {
+	return "aegis_request_" + sanitizeAlias(alias)
+}
+
 func toolVisibleForContext(ctx context.Context, toolName string) bool {
 	if toolName == "aegis_status" {
 		return true
@@ -413,7 +460,9 @@ func toolVisibleForContext(ctx context.Context, toolName string) bool {
 		return true
 	}
 
-	return toolName == toolNameForAlias(access.Alias) || toolName == checkToolNameForAlias(access.Alias)
+	return toolName == toolNameForAlias(access.Alias) ||
+		toolName == checkToolNameForAlias(access.Alias) ||
+		toolName == requestToolNameForAlias(access.Alias)
 }
 
 // formatOutput assembles a human-readable result string from a command result.

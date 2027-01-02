@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"regexp"
@@ -35,7 +34,7 @@ func answerCorrelationID(t *testing.T, res *mcpsdk.CallToolResult) string {
 	return id
 }
 
-func lastAuditCorrelationID(t *testing.T, auditLog *bytes.Buffer) string {
+func lastAuditCorrelationID(t *testing.T, auditLog interface{ String() string }) string {
 	t.Helper()
 
 	entries := decodeAudit(t, auditLog)
@@ -325,7 +324,7 @@ func TestCorrelationIDTravelsOverJSONRPC(t *testing.T) {
 // lastAuditCheckEntry returns the call's single audit record, requires it to
 // be the record of the call whose answer carries the given correlation ID,
 // and requires it to record the call as a check.
-func lastAuditCheckEntry(t *testing.T, auditLog *bytes.Buffer, correlationID string) map[string]any {
+func lastAuditCheckEntry(t *testing.T, auditLog interface{ String() string }, correlationID string) map[string]any {
 	t.Helper()
 
 	entries := decodeAudit(t, auditLog)

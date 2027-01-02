@@ -97,6 +97,28 @@ func TestPullRequestVerifyJobRunsQualityChecks(t *testing.T) {
 	}
 }
 
+func TestPullRequestVerifyJobRunsUnraidTemplateChecks(t *testing.T) {
+	t.Parallel()
+
+	text := readRepoFile(t, filepath.Join(".github", "workflows", "docker-publish.yml"))
+	start := strings.Index(text, "\n  verify:\n")
+	end := strings.Index(text, "\n  publish:\n")
+	if start < 0 || end <= start {
+		t.Fatal("docker-publish.yml does not define the verify job before publish")
+	}
+	verifyJob := text[start:end]
+	for _, check := range []string{"python3 tests/unraid_template_test.py", "python3 tests/unraid-template.py mcp-check"} {
+		if !strings.Contains(verifyJob, check) {
+			t.Fatalf("verify job does not run %q", check)
+		}
+	}
+	buildAt := strings.Index(verifyJob, "--tag mcp-check .")
+	unraidAt := strings.Index(verifyJob, "python3 tests/unraid-template.py mcp-check")
+	if buildAt < 0 || unraidAt < buildAt {
+		t.Fatal("the Unraid container test must run after the mcp-check image is built")
+	}
+}
+
 func TestWeeklyWorkflowRunsGovulncheck(t *testing.T) {
 	t.Parallel()
 

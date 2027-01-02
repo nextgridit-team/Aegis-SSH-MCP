@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"aegis-ssh-mcp/internal/audit"
+	"aegis-ssh-mcp/internal/firststart"
 	aegismcp "aegis-ssh-mcp/internal/mcp"
 	"aegis-ssh-mcp/internal/version"
 )
@@ -32,6 +33,9 @@ func main() {
 	}
 	configsDir := resolveDir("AEGIS_CONFIGS_DIR", "configs", "/configs")
 	rulesDir := resolveDir("AEGIS_RULES_DIR", "rules", "/rules")
+	if err := runFirstStart(configsDir, rulesDir); err != nil {
+		log.Fatalf("[AEGIS] Fatal: first-start setup failed: %v", err)
+	}
 
 	srv, err := aegismcp.NewAegisServer(configsDir, rulesDir, logger)
 	if err != nil {
@@ -68,6 +72,23 @@ func main() {
 	}
 }
 
+// runFirstStart applies the optional AEGIS_SETUP step before the server loads
+// its configuration.  It is off unless AEGIS_SETUP is true.
+func runFirstStart(configsDir, rulesDir string) error {
+	enabled, err := firststart.Enabled(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+	cfg, err := firststart.FromEnv(os.Getenv, configsDir, rulesDir)
+	if err != nil {
+		return err
+	}
+	return firststart.Run(cfg)
+}
+
 func startServer(srv *aegismcp.AegisServer, transport string) error {
 	switch transport {
 	case "stdio":
@@ -78,12 +99,13 @@ func startServer(srv *aegismcp.AegisServer, transport string) error {
 			return err
 		}
 		return srv.StartSSE(aegismcp.SSEConfig{
-			Addr:        envOrDefault("AEGIS_SSE_ADDR", ":8443"),
-			BaseURL:     strings.TrimSpace(os.Getenv("AEGIS_SSE_BASE_URL")),
-			BasePath:    envOrDefault("AEGIS_SSE_BASE_PATH", "/mcp"),
-			TLSCertFile: strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_CERT_FILE")),
-			TLSKeyFile:  strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_KEY_FILE")),
-			DisableTLS:  disableTLS,
+			Addr:           envOrDefault("AEGIS_SSE_ADDR", ":8443"),
+			BaseURL:        strings.TrimSpace(os.Getenv("AEGIS_SSE_BASE_URL")),
+			BasePath:       envOrDefault("AEGIS_SSE_BASE_PATH", "/mcp"),
+			TLSCertFile:    strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_CERT_FILE")),
+			TLSKeyFile:     strings.TrimSpace(os.Getenv("AEGIS_SSE_TLS_KEY_FILE")),
+			DisableTLS:     disableTLS,
+			AllowedOrigins: allowedOriginsFromEnv(),
 		})
 	default:
 		return fmt.Errorf("unsupported AEGIS_TRANSPORT %q", transport)
@@ -138,4 +160,20 @@ func envBool(key string) (bool, error) {
 		return false, fmt.Errorf("invalid boolean value for %s: %q", key, raw)
 	}
 	return value, nil
+}
+
+// allowedOriginsFromEnv reads the comma-separated AEGIS_SSE_ALLOWED_ORIGINS
+// list. Empty entries are kept so start-up validation reports the malformed
+// value instead of silently dropping it.
+func allowedOriginsFromEnv() []string {
+	raw := strings.TrimSpace(os.Getenv("AEGIS_SSE_ALLOWED_ORIGINS"))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	for _, part := range parts {
+		origins = append(origins, strings.TrimSpace(part))
+	}
+	return origins
 }

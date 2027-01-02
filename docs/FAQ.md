@@ -60,6 +60,20 @@ command tool checks the command again in full before it runs. On a host with
 a real call hides. See
 [docs/security.md](security.md#checking-a-command-without-running-it).
 
+## Can an agent ask for a rule when a command is refused by the allow list?
+
+Yes. Each host config also exposes a per-host request tool named
+`aegis_request_<alias>`. Only a command refused because it matches no
+allow-list entry can be requested; a blacklist match, a parent-directory
+refusal, a pipeline refusal, a piped command or an unparsed command files no
+request. The gateway derives the anchored rule itself and stores one request
+with a random request ID in a bounded per-host pending list, and the answer
+names only that request ID. A rule request call counts toward the host's
+command limits like a real call. On a host with `stealth_mode` enabled the
+request tool is not offered at all. See
+[docs/security.md](security.md#requesting-a-rule-for-a-refused-command) and
+[docs/rules.md](rules.md#requesting-a-rule-for-a-refused-command).
+
 ## Are commands sandboxed?
 
 Not in the OS-level sandbox sense.
@@ -108,6 +122,7 @@ The audit record includes:
 - agent reason (the caller's explanation, cleaned to one line)
 - decision (`PASS`, `FAIL`, `ERROR`, `CANCELLED`)
 - `check` (`true` on a record for a command check from `aegis_check_<alias>`; omitted for real command calls)
+- `rule_request`, `request_id`, `requested_command` and `derived_rule` (on a record for a filed rule request from `aegis_request_<alias>`; the command and rule are redacted when redaction is on, and for a dynamic profile the record also carries `target_host` whether or not `log_commands` is on)
 - duration, and the exit code when a command exited non-zero
 - `repeated`, only on a refusal summary record: how many refused calls the record counts. Refused calls are recorded individually up to a small budget per caller and configured host in each one-minute window; further refused calls in that window are counted into summary records instead of one record each. See [docs/security.md](security.md#bounded-refusal-records).
 
@@ -130,6 +145,16 @@ the MCP answer's `structuredContent.correlation_id`, and as a short
 version before `2025-06-18`. Search the audit log for the value to find the
 record for an answer. A refused call whose record was counted into a summary
 record has no record of its own, so its request ID appears only in the answer.
+
+A host config can also set `"send_request_id": true` (off by default) so the
+call's correlation ID is sent to the server with the SSH session as the
+`AEGIS_REQ` environment variable. The target host must allow it with
+`AcceptEnv AEGIS_REQ` in its `sshd_config`; when the server refuses the
+variable the command still runs and the audit record adds
+`request_id_delivery` (`accepted` or `refused`). The variable does not prove
+the request came through Aegis: a person with access to the server can set
+`AEGIS_REQ` as well. Use it to correlate logs, not to authorize. See
+[docs/config.md](config.md#send_request_id).
 
 By default these logs go to `stderr`, which works well with Docker logging and log shippers.
 
@@ -171,9 +196,9 @@ Best practice:
 
 Not full RBAC in the IAM sense.
 
-What Aegis has today for remote HTTP/SSE use:
+What Aegis has today for remote HTTP use (Streamable HTTP and legacy SSE):
 
-- one endpoint per host config
+- one endpoint per host config and transport
 - one or more bearer tokens per host config
 - tool visibility limited to that host endpoint
 - command execution limited to that same host
@@ -226,24 +251,39 @@ So the answer is:
 
 ## Is there host isolation?
 
-Yes, for SSE deployments.
+Yes, for HTTP deployments.
 
 Each host config becomes:
 
-- its own endpoint path
+- its own endpoint path and transport
 - its own SSH tool
 - its own bearer-token boundary
 
 Example:
 
-- `/mcp/docker/sse`
-- `/mcp/proxmox-node/sse`
+- `/mcp/docker/http` (Streamable HTTP, recommended for new clients)
+- `/mcp/docker/sse` (legacy SSE, unchanged)
+- `/mcp/proxmox-node/http`
 
-A token for one host is not allowed to call another host's endpoint.
+A token for one host is not allowed to call another host's endpoint. A
+Streamable HTTP session is also bound to the host alias and caller token that
+created it, so another key of the same host cannot use that session.
 
 Important nuance:
 
 - in `stdio` mode there is no HTTP bearer-token boundary, so all tools are visible to the local client process
+
+## Which HTTP transport should a new client use?
+
+Streamable HTTP at `/mcp/<alias>/http` is the recommended endpoint for new
+clients: it is the current MCP transport, and every request carries the bearer
+token. The legacy SSE endpoints (`/mcp/<alias>/sse` and `/mcp/<alias>/message`)
+and the existing client examples keep working unchanged.
+
+If the client is a browser page from another origin, add that page's origin to
+`AEGIS_SSE_ALLOWED_ORIGINS`; requests with an unlisted or `null` `Origin`
+header are refused with `403`. Non-browser clients send no `Origin` header and
+need no change.
 
 ## Is there session persistence?
 
@@ -258,9 +298,11 @@ There is:
 
 For SSE transport, Aegis does keep a temporary in-memory MCP session mapping for auth continuity, but that is not the same thing as a persistent remote shell.
 
+For Streamable HTTP, Aegis keeps bounded in-memory MCP sessions: at most 64 concurrent sessions per host endpoint, idle sessions expire after 30 minutes, and `DELETE` ends a session. A session ID alone gives no access; the bearer token is required on every request.
+
 If Aegis restarts:
 
-- those SSE session bindings are lost
+- those HTTP session bindings are lost
 - clients reconnect and create new ones
 
 ## Are shell injections mitigated?

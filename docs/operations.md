@@ -92,7 +92,7 @@ process argument list or a log.
 | `--dir <folder>` | Install folder (default `~/aegis-ssh-mcp`). |
 | `--version <tag>` | Image tag to install: `latest` (default) or a published tag such as `v1.2.3` or `sha-<commit>`. |
 | `--file-ref <ref>` | Download `docker-compose.yml` and the bundled rule profiles from this branch, tag or commit instead of the ref that matches the image tag. The image still comes from `--version`. |
-| `--port <port>` | Host port for MCP over SSE, published on `127.0.0.1` only (default `8443`). |
+| `--port <port>` | Host port for MCP over HTTP (Streamable HTTP and SSE), published on `127.0.0.1` only (default `8443`). |
 | `--host-name <name>` | Short host alias: 1 to 32 lowercase letters, digits or hyphens. |
 | `--host <address>` | Hostname or IP address of the host. |
 | `--ssh-port <port>` | SSH port on the host (default `22`). |
@@ -144,7 +144,8 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/
   --profile docker-readonly --fingerprint SHA256:<fingerprint>
 ```
 
-Each host gets its own key, bearer token, config file and endpoint
+Each host gets its own key, bearer token, config file, Streamable HTTP endpoint
+`http://localhost:<port>/mcp/<alias>/http` and legacy SSE endpoint
 `http://localhost:<port>/mcp/<alias>/sse`. Existing hosts, configs, keys and
 tokens are kept.
 
@@ -180,7 +181,7 @@ tokens are kept.
    ```
 
    The shipped file publishes `127.0.0.1:8443` only and mounts `configs`,
-   `rules` and `keys` read-only. Do not publish cleartext SSE beyond loopback;
+   `rules` and `keys` read-only. Do not publish cleartext HTTP beyond loopback;
    see [security.md](security.md#boundary-1-client-to-aegis-gateway).
 
 4. Start and verify:
@@ -191,16 +192,37 @@ tokens are kept.
    ```
 
    A healthy start logs `Registered N host tool(s)`, the loaded rule profiles,
-   and the SSE listener address. For a stdio deployment, run the image with
+   and the HTTP listener address. For a stdio deployment, run the image with
    `-i` and send an MCP `initialize` request on stdin; `scripts/verify-image.sh`
    does that check.
 
-5. Confirm the SSE endpoint is authenticating:
+5. Confirm the HTTP endpoint is authenticating:
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8443/mcp/<alias>/sse
-   # 401 without a bearer token
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8443/mcp/<alias>/http
+   # 401 without a bearer token (the SSE path /mcp/<alias>/sse returns 401 too)
    ```
+
+## First start from container settings
+
+Some containers, such as the Unraid template in [docs/unraid.md](unraid.md), cannot run `install.sh`. Setting `AEGIS_SETUP=true` makes the gateway create the first host before it loads its configuration. It is off by default, so existing installations and the Compose file are unchanged.
+
+| Setting | Meaning |
+| :--- | :--- |
+| `AEGIS_SETUP` | `true` turns first-start setup on (default: off). |
+| `AEGIS_SETUP_HOST_NAME` | Alias for the first host: 1 to 32 lowercase letters, digits or hyphens. |
+| `AEGIS_SETUP_HOST_ADDRESS` | Hostname or IP address of the first SSH host. No default. |
+| `AEGIS_SETUP_SSH_PORT` | SSH port on the first host (default `22`). |
+| `AEGIS_SETUP_SSH_USER` | SSH user on the first host. |
+| `AEGIS_SETUP_HOST_FINGERPRINT` | Pinned `SHA256:...` host key fingerprint. No default; the all-zero placeholder is refused. |
+| `AEGIS_SETUP_PROFILE` | Rule profile for the first host (default `readonly-safe`); it must exist in the rules directory. |
+| `AEGIS_KEYS_DIR` | Directory for generated SSH keys; default is the `keys` directory beside `AEGIS_CONFIGS_DIR`. |
+| `AEGIS_SSE_BASE_URL` | Client address; required when a certificate is generated (TLS enabled, both certificate paths set, both files missing), where it must be an `https://` address and names the certificate. |
+| `AEGIS_SSE_TLS_CERT_FILE`, `AEGIS_SSE_TLS_KEY_FILE` | Paths the SSE listener uses; when both are missing, a self-signed pair is generated there. |
+
+On a start where `configs/<host-name>.json` does not exist, it creates the config (mode `0600`, with a new random 64-character hex bearer token), an Ed25519 key pair `keys/<host-name>_ed25519` and `keys/<host-name>_ed25519.pub` (mode `0600`) and, when TLS is enabled and both certificate files are missing, a self-signed certificate and key (certificate `0644`, key `0600`; valid for ten years for `localhost`, `127.0.0.1`, `::1` and the `AEGIS_SSE_BASE_URL` host). Directories are created `0700`. Files belong to the user the container runs as (`65532` in the image, `99:100` under the Unraid template).
+
+Existing files are never replaced: when the host config exists the host step does nothing, and a key or certificate file that exists without its partner stops startup with a message instead of being overwritten. A missing or invalid setting stops startup with a message naming the setting and creates nothing. The log lists the created file paths only; the token and key material are never written to the log. Read the token from `configs/<host-name>.json` in the configs directory and the public key from `keys/<host-name>_ed25519.pub`.
 
 ## Upgrade
 
@@ -315,7 +337,7 @@ the config, then remove the old one after verification.
    allowed, and each host keeps its own list.
 2. Move the client to the new token and verify one call.
 3. Remove the old token. The gateway re-validates the token against the live
-   config on every SSE request, so the old token is rejected as soon as the
+   config on every HTTP request, so the old token is rejected as soon as the
    watcher resyncs, including on sessions that were already open.
 4. Audit records identify the caller as `key:<12 hex>` derived from the token;
    the actor label changes with the token, which is expected.
@@ -377,16 +399,40 @@ the strict-mode decision and an rsyslog example.
   answered with the newest legacy revision, `2025-11-25`. A request that omits
   `protocolVersion` is answered with `2025-03-26`. The gateway does not cap
   negotiation below the SDK. Tools capability is advertised with
-  `tools.listChanged: true`. stdio is the default transport; SSE is opt-in with
-  `AEGIS_TRANSPORT=sse`.
+  `tools.listChanged: true`. stdio is the default transport; HTTP serving is
+  opt-in with `AEGIS_TRANSPORT=sse`, which serves Streamable HTTP and legacy
+  SSE on the same listener.
+- **Streamable HTTP endpoint**: each host config now exposes
+  `/mcp/<alias>/http` beside `/mcp/<alias>/sse` and `/mcp/<alias>/message`,
+  using the same bearer token and TLS settings. It is the recommended endpoint
+  for new clients. SSE paths, settings and client examples keep working
+  unchanged. Streamable HTTP requires the bearer token on every request, binds
+  each session to the host alias and caller token, caps concurrent sessions at
+  `64` per host endpoint, expires idle sessions after `30` minutes, limits POST
+  bodies to `1 MiB`, and rejects oversized/unknown/ended sessions with `413` or
+  `404`. A closed connection still cancels the running command.
+- **Origin header check**: every request carrying an `Origin` header must name
+  the `AEGIS_SSE_BASE_URL` origin or an entry of the new optional
+  `AEGIS_SSE_ALLOWED_ORIGINS` setting (comma-separated); other, malformed or
+  `null` origins receive `403 Forbidden`. Browser clients that worked with the
+  previous wildcard CORS headers must add their origin to
+  `AEGIS_SSE_ALLOWED_ORIGINS`. Non-browser clients send no `Origin` header and
+  are unaffected.
+- **Listener timeouts**: request headers are read within `10s` and idle
+  keep-alive connections are closed after `120s`; held HTTP/SSE streams are not
+  idle connections.
 - **MCP tool metadata**: `tools/list` sends an `annotations` object on every
   tool and `required` on every input schema. `aegis_status` and each host's
   check tool `aegis_check_<alias>` are marked read-only (`readOnlyHint: true`,
   `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`);
   host command tools are marked `readOnlyHint: false`, `destructiveHint: true`,
-  `idempotentHint: false`, `openWorldHint: true`. Clients that compare raw tool
-  metadata should expect those fields.
-- **SSE message responses**: POSTs to the host-scoped message endpoint return
+  `idempotentHint: false`, `openWorldHint: true`; each host's rule request tool
+  `aegis_request_<alias>` (offered only when the host does not enable
+  `stealth_mode`) is marked `readOnlyHint: false`, `destructiveHint: false`,
+  `idempotentHint: true`, `openWorldHint: false`. Each non-stealth host config
+  now exposes this additional tool; existing callers keep working. Clients that
+  compare raw tool metadata should expect those fields.
+- **Legacy SSE message responses**: POSTs to the host-scoped message endpoint return
   `202 Accepted` with an empty body, and the JSON-RPC response arrives as an
   SSE `message` event on the open stream. Clients must read responses from the
   stream rather than the POST body.
@@ -400,7 +446,10 @@ the strict-mode decision and an rsyslog example.
   non-loopback address are not checked by this default, and no allowed-hosts
   list is configured.
 - **Config schema**: `max_output_bytes` is new and optional (default 65536,
-  maximum 16777216). Existing config files load unchanged. `host_key_fingerprint`
+  maximum 16777216), and `send_request_id` is optional with default `false`
+  (offering the call's correlation ID to the server as the `AEGIS_REQ`
+  environment variable; the server must allow it with `AcceptEnv AEGIS_REQ`).
+  Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
 - **Command limits on update**: the gateway now bounds commands per host and
   caller key. `max_commands_per_minute` (default 30) and
@@ -408,10 +457,11 @@ the strict-mode decision and an rsyslog example.
   host file loads unchanged and takes the defaults. What changes on update is
   that a caller sending more than 30 commands a minute, or running more than 4
   commands at the same time, for one host is refused until the minute window or
-  the running command frees. The refusal names the limit and the wait, and is
-  recorded in the audit log. Raise the two settings in that host's file for
-  automation that legitimately sends more; the change applies on reload without
-  a restart.
+  the running command frees. A check call and a rule request call count toward
+  the same limits as a command call, holding a running place only while that
+  call runs. The refusal names the limit and the wait, and is recorded in the
+  audit log. Raise the two settings in that host's file for automation that
+  legitimately sends more; the change applies on reload without a restart.
 - **MCP tool answers**: every host tool answer now carries
   `structuredContent.correlation_id` with the audit record's
   `correlation_id`, and a client on a protocol version before `2025-06-18`
@@ -421,14 +471,22 @@ the strict-mode decision and an rsyslog example.
   `configured_host`, `operation_class`, `decision` and `duration_ms`, and no
   longer carry `command_requested` or `output_summary`. A record for a command
   check from `aegis_check_<alias>` also carries `"check": true`; records for
-  real command calls are unchanged and omit the field. Refused calls are now
-  recorded individually up to a small budget per caller and configured host in
-  each one-minute window; further refused calls in that window are counted into
-  summary records carrying `repeated` and no `correlation_id`, with the reason
+  real command calls are unchanged and omit the field. The PASS record of an
+  executed command for a host that sets `send_request_id` also carries
+  `request_id_delivery` (`accepted` or `refused`); records for other calls omit
+  the field. Refused calls are now recorded individually up to a small budget
+  per caller and configured host in each one-minute window; further refused
+  calls in that window are counted into summary records carrying `repeated`
+  and no `correlation_id`, with the reason
   `refused calls counted without an individual record`. Parsers that count
   refused calls should add the `repeated` value of a summary record and accept
-  a record without `correlation_id`. Update log parsers
-  before upgrading a deployment that reads those fields.
+  a record without `correlation_id`. Rule request records (from
+  `aegis_request_<alias>`) add optional fields `rule_request`, `request_id`,
+  `requested_command` and `derived_rule`, and are always written in full; a
+  filed rule request record from a dynamic profile also carries `target_host`
+  whether or not `log_commands` is enabled. They do not affect parsers that
+  ignore unknown fields. Update log parsers before upgrading a deployment that
+  reads those fields.
 - **Image runtime**: distroless, non-root UID/GID `65532`; configs, rules and
   keys are bind-mounted read-only; the root filesystem is read-only with a
   small `/tmp` tmpfs.
