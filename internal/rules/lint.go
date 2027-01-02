@@ -138,12 +138,10 @@ var writerPrograms = []string{
 	"pacman", "git", "tar", "unzip", "zip",
 }
 
-var pathPrograms = map[string]bool{
-	"cat": true, "ls": true, "tail": true, "head": true, "grep": true, "zgrep": true,
-	"less": true, "more": true, "find": true, "stat": true, "file": true, "du": true,
-	"wc": true, "sed": true, "awk": true, "strings": true, "tar": true, "cp": true,
-	"mv": true, "rm": true, "tee": true, "chmod": true, "chown": true, "ln": true,
-	"touch": true, "truncate": true, "dd": true, "sort": true, "uniq": true, "cut": true,
+var pathPrograms = []string{
+	"cat", "ls", "tail", "head", "grep", "zgrep", "less", "more", "find", "stat", "file", "du",
+	"wc", "sed", "awk", "strings", "tar", "cp", "mv", "rm", "tee", "chmod", "chown", "ln",
+	"touch", "truncate", "dd", "sort", "uniq", "cut",
 }
 
 // LooseRules returns the loose-rule findings for the profile, with recorded
@@ -285,22 +283,50 @@ func (c *looseRuleCollector) addProgramCapability(pattern string, programs []str
 	}
 }
 
+// firstProgramInList returns the first concrete program name in list that any
+// candidate fragment matches, or "" when none matches.  Each fragment is
+// compiled once and matched against every name in list.
 func firstProgramInList(programs, list []string) string {
 	for _, program := range programs {
-		if firstMatchingProgramName(program, list) {
-			return program
+		if name := firstListedProgram(program, list); name != "" {
+			return name
 		}
 	}
 	return ""
 }
 
-func firstPathProgram(raw string) string {
-	for _, program := range leadingPrograms(raw) {
-		if pathPrograms[program] {
-			return program
+// firstListedProgram returns the first program name in list the candidate
+// fragment matches, or "" when none matches.  A fragment written without
+// regular-expression syntax is compared as plain text, so a concrete program
+// name needs no compilation.
+func firstListedProgram(fragment string, list []string) string {
+	if !strings.ContainsAny(fragment, programNameSyntaxChars) {
+		for _, name := range list {
+			if fragment == strings.ToLower(name) {
+				return name
+			}
+		}
+		return ""
+	}
+	re, err := regexp.Compile("^(?:" + fragment + ")$")
+	if err != nil {
+		return ""
+	}
+	for _, name := range list {
+		if re.MatchString(strings.ToLower(name)) {
+			return name
 		}
 	}
 	return ""
+}
+
+// programNameSyntaxChars are the regular-expression characters a candidate
+// fragment can carry.  A fragment without any of them is a literal program
+// name and is compared as text.
+const programNameSyntaxChars = `\.+*?()|[]{}^$`
+
+func firstPathProgram(raw string) string {
+	return firstProgramInList(leadingPrograms(raw), pathPrograms)
 }
 
 func firstMatchingProgram(re *regexp.Regexp, programs []string) string {
@@ -310,15 +336,6 @@ func firstMatchingProgram(re *regexp.Regexp, programs []string) string {
 		}
 	}
 	return ""
-}
-
-func firstMatchingProgramName(program string, list []string) bool {
-	for _, candidate := range list {
-		if candidate == program {
-			return true
-		}
-	}
-	return false
 }
 
 var catchAllCommands = []string{"x", "x y", "rm -rf /tmp/example", "a b c d e", "whoami"}

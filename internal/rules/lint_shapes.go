@@ -3,6 +3,7 @@ package rules
 import (
 	"regexp"
 	"regexp/syntax"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -230,6 +231,9 @@ func skipClass(s string, start int) int {
 	for j < len(s) && s[j] != ']' {
 		if s[j] == '\\' {
 			j++
+		} else if j+1 < len(s) && s[j] == '[' && isBracketClassKind(s[j+1]) {
+			j = skipBracketClassMember(s, j)
+			continue
 		}
 		j++
 	}
@@ -237,6 +241,23 @@ func skipClass(s string, start int) int {
 		return len(s)
 	}
 	return j
+}
+
+func isBracketClassKind(b byte) bool {
+	return b == ':' || b == '.' || b == '='
+}
+
+// skipBracketClassMember returns the index just past a POSIX bracket-class
+// member such as [:space:] that starts at start, or len(s) when it is
+// unterminated.
+func skipBracketClassMember(s string, start int) int {
+	kind := s[start+1]
+	for j := start + 2; j+1 < len(s); j++ {
+		if s[j] == kind && s[j+1] == ']' {
+			return j + 2
+		}
+	}
+	return len(s)
 }
 
 func unboundedQuantifierEnd(s string, i int) (int, bool) {
@@ -539,6 +560,8 @@ func programTokenExtensions(node *syntax.Regexp) ([]string, bool) {
 		return literalTokenExtensions(node)
 	case syntax.OpCharClass:
 		return classTokenExtensions(node)
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return []string{programNameWildcard}, false
 	case syntax.OpAlternate:
 		return alternateTokenExtensions(node.Sub)
 	case syntax.OpQuest:
@@ -570,51 +593,54 @@ func literalTokenExtensions(node *syntax.Regexp) ([]string, bool) {
 	if end == 0 {
 		return nil, false
 	}
-	return []string{string(runes[:end])}, end < len(runes)
+	return []string{regexp.QuoteMeta(string(runes[:end]))}, end < len(runes)
 }
 
+// programNameWildcard matches one program-name rune in a candidate name.
+// Literal dots are quoted, so the wildcard cannot be mistaken for one.
+const programNameWildcard = "."
+
+// programTokenRuneChoices are the canonical lower-case runes a program token
+// can hold: letters, digits, the punctuation program names use and the path
+// separator.
+const programTokenRuneChoices = "abcdefghijklmnopqrstuvwxyz0123456789._-/"
+
+// classTokenExtensions returns the addition a character class can make to a
+// program token.  Every program-name rune the class accepts is read, so a
+// class that spells several letters stands in for an alternation of them.
 func classTokenExtensions(node *syntax.Regexp) ([]string, bool) {
-	letter, ok := singleClassRune(node.Rune)
-	if !ok {
+	choices := classProgramRunes(node.Rune)
+	if len(choices) == 0 {
 		return nil, false
 	}
-	return []string{string(letter)}, false
+	if len(choices) == 1 {
+		return []string{regexp.QuoteMeta(string(choices[0]))}, false
+	}
+	parts := make([]string, 0, len(choices))
+	for _, choice := range choices {
+		parts = append(parts, regexp.QuoteMeta(string(choice)))
+	}
+	return []string{"(?:" + strings.Join(parts, "|") + ")"}, false
 }
 
-// singleClassRune returns the one program-name rune a character class can
-// match, folding the two letter cases together.
-func singleClassRune(ranges []rune) (rune, bool) {
-	var seen rune
-	for i := 0; i+1 < len(ranges); i += 2 {
-		lo, hi := ranges[i], ranges[i+1]
-		if hi-lo > 1 {
-			return 0, false
-		}
-		for r := lo; r <= hi; r++ {
-			letter, ok := foldProgramRune(r)
-			if !ok {
-				return 0, false
-			}
-			if seen != 0 && seen != letter {
-				return 0, false
-			}
-			seen = letter
+func classProgramRunes(ranges []rune) []rune {
+	var choices []rune
+	for _, target := range programTokenRuneChoices {
+		if classCanFoldTo(ranges, target) {
+			choices = append(choices, target)
 		}
 	}
-	if seen == 0 {
-		return 0, false
-	}
-	return seen, true
+	return choices
 }
 
-func foldProgramRune(r rune) (rune, bool) {
-	if r >= 'A' && r <= 'Z' {
-		r += 'a' - 'A'
+func classCanFoldTo(ranges []rune, target rune) bool {
+	if charClassMatches(ranges, target) {
+		return true
 	}
-	if !isProgramPathRune(r) {
-		return 0, false
+	if target >= 'a' && target <= 'z' {
+		return charClassMatches(ranges, target-('a'-'A'))
 	}
-	return r, true
+	return false
 }
 
 // alternateTokenExtensions returns the path-text additions of the alternation
@@ -654,27 +680,84 @@ func optionalTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 
 // repeatedTokenExtensions returns the additions of a repeated group.  A
 // repeated member that can match the empty string contributes the empty
-// extension, so a name after the repeated group is read on its own.
+// extension, so a name after the repeated group is read on its own.  A
+// repeated single-rune addition is kept as one bounded expression so a
+// bounded or unbounded repetition stands for that many name runes.
 func repeatedTokenExtensions(node *syntax.Regexp) ([]string, bool) {
 	if len(node.Sub) != 1 {
 		return nil, false
 	}
 	extensions, stop := programTokenExtensions(node.Sub[0])
-	nullable := nodeNullable(node)
-	out := make([]string, 0, len(extensions)+1)
-	if nullable {
-		out = append(out, "")
+	if len(extensions) == 0 {
+		return nil, false
 	}
-	for _, extension := range extensions {
-		if extension == "" {
-			continue
-		}
-		out = append(out, extension)
+	nullable := nodeNullable(node)
+	min, max := repetitionBounds(node)
+	lo := min
+	if nullable || lo < 1 {
+		lo = 1
+	}
+	out := repeatedExtensionCandidates(extensions, lo, max)
+	if nullable {
+		out = append([]string{""}, out...)
 	}
 	if len(out) == 0 {
 		return nil, false
 	}
 	return out, stop && !nullable
+}
+
+func repetitionBounds(node *syntax.Regexp) (int, int) {
+	switch node.Op {
+	case syntax.OpStar:
+		return 0, -1
+	case syntax.OpPlus:
+		return 1, -1
+	default:
+		return node.Min, node.Max
+	}
+}
+
+func repeatedExtensionCandidates(extensions []string, lo, hi int) []string {
+	nonEmpty := nonEmptyExtensions(extensions)
+	if len(nonEmpty) == 0 || hi == 0 {
+		return nil
+	}
+	if hi >= 0 && lo > hi {
+		return nil
+	}
+	atom := groupedExtensionAlternation(nonEmpty)
+	return []string{atom + repeatCountSuffix(lo, hi)}
+}
+
+func nonEmptyExtensions(extensions []string) []string {
+	var out []string
+	for _, extension := range extensions {
+		if extension != "" {
+			out = append(out, extension)
+		}
+	}
+	return out
+}
+
+func groupedExtensionAlternation(extensions []string) string {
+	if len(extensions) == 1 {
+		return "(?:" + extensions[0] + ")"
+	}
+	return "(?:" + strings.Join(extensions, "|") + ")"
+}
+
+func repeatCountSuffix(lo, hi int) string {
+	if hi < 0 {
+		if lo == 1 {
+			return "+"
+		}
+		return "{" + strconv.Itoa(lo) + ",}"
+	}
+	if lo == hi {
+		return "{" + strconv.Itoa(lo) + "}"
+	}
+	return "{" + strconv.Itoa(lo) + "," + strconv.Itoa(hi) + "}"
 }
 
 func concatTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
@@ -859,13 +942,61 @@ func (s classRunScan) step(body string, i int) (int, bool) {
 }
 
 func (s classRunScan) quoteStep(body string, i int) (int, bool) {
+	if quoteIsOptional(body, i) {
+		return i + 1, false
+	}
 	end := closingQuoteIndex(body, i)
-	if end < 0 {
+	if end < 0 || quoteIsOptional(body, end) {
 		return i + 1, false
 	}
 	inner := s
 	inner.quoted = true
 	return end + 1, inner.scan(body[i+1 : end])
+}
+
+func quoteIsOptional(body string, i int) bool {
+	return optionalQuantifierAt(body, i+1) || optionalGroupedQuote(body, i)
+}
+
+func optionalQuantifierAt(body string, pos int) bool {
+	if pos >= len(body) {
+		return false
+	}
+	switch body[pos] {
+	case '?', '*':
+		return true
+	case '{':
+		rest := body[pos+1:]
+		return strings.HasPrefix(rest, "0}") || strings.HasPrefix(rest, "0,")
+	default:
+		return false
+	}
+}
+
+func optionalGroupedQuote(body string, i int) bool {
+	if i+1 >= len(body) || body[i+1] != ')' || !optionalQuantifierAt(body, i+2) {
+		return false
+	}
+	open := strings.LastIndexByte(body[:i], '(')
+	if open < 0 {
+		return false
+	}
+	prefix := body[open+1 : i]
+	return prefix == "" || prefix == "?:" || inlineFlagGroupPrefix(prefix)
+}
+
+func inlineFlagGroupPrefix(prefix string) bool {
+	if !strings.HasPrefix(prefix, "?") || !strings.HasSuffix(prefix, ":") {
+		return false
+	}
+	for i := 1; i < len(prefix)-1; i++ {
+		switch prefix[i] {
+		case 'i', 'm', 's', 'U', '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func closingQuoteIndex(body string, i int) int {

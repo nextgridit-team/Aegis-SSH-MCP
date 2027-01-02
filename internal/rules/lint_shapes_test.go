@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -139,7 +140,7 @@ func TestLeadingProgramsReadParsedPattern(t *testing.T) {
 		{name: "alternation", pattern: `^(env|nohup)\s+\S+$`, want: "env,nohup"},
 		{name: "path alternation", pattern: `^/usr/bin/(env|nohup)$`, want: "env,nohup"},
 		{name: "optional path prefix", pattern: `^/(?:usr/)?bin/(env|nohup)$`, want: "env,nohup"},
-		{name: "optional argument group", pattern: `^df(?: -h|-k|-T)?$`, want: "df,df-"},
+		{name: "optional argument group", pattern: `^df(?: -h|-k|-T)?$`, want: "df,df-(?:k|t)"},
 		{name: "named capture group", pattern: `^(?P<x>env)\s+\S+$`, want: "env"},
 		{name: "hex escaped name", pattern: `^\x65nv\s+\S+$`, want: "env"},
 		{name: "hex escaped path", pattern: `^\x2fusr\x2fbin\x2fenv\s+\S+$`, want: "env"},
@@ -566,6 +567,58 @@ func TestLeadingProgramsBoundsCandidateAllocation(t *testing.T) {
 	}
 }
 
+func TestFirstProgramInListPlainFragmentsAllocateNothing(t *testing.T) {
+	const fragments = 1000
+	programs := make([]string, fragments)
+	for i := range programs {
+		programs[i] = fmt.Sprintf("q%03dzq%d", i, i%7)
+	}
+	programs[fragments-1] = "bash"
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got := firstProgramInList(programs, launcherPrograms)
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+
+	if got != "bash" {
+		t.Fatalf("firstProgramInList returned %q, want bash", got)
+	}
+	const allocLimit = 64 << 10
+	if allocated > allocLimit {
+		t.Fatalf("firstProgramInList allocated %d bytes, want at most %d", allocated, allocLimit)
+	}
+}
+
+func TestFirstProgramInListReportsFirstMatchingName(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		programs []string
+		list     []string
+		want     string
+	}{
+		{name: "plain name", programs: []string{"zz", "bash"}, list: launcherPrograms, want: "bash"},
+		{name: "list name is lowered", programs: []string{"bash"}, list: []string{"BASH"}, want: "BASH"},
+		{name: "class fragment", programs: []string{"[sb]h"}, list: launcherPrograms, want: "sh"},
+		{name: "wildcard fragment", programs: []string{"e.v"}, list: launcherPrograms, want: "env"},
+		{name: "first list entry wins", programs: []string{"(?:bash|sh)"}, list: launcherPrograms, want: "sh"},
+		{name: "unparsable fragment skipped", programs: []string{"(", "tee"}, list: writerPrograms, want: "tee"},
+		{name: "plain miss", programs: []string{"zz"}, list: launcherPrograms, want: ""},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := firstProgramInList(tc.programs, tc.list); got != tc.want {
+				t.Fatalf("firstProgramInList(%v, %v) = %q, want %q", tc.programs, tc.list, got, tc.want)
+			}
+		})
+	}
+}
+
 func programNamesContain(names []string, want string) bool {
 	for _, name := range names {
 		if name == want {
@@ -573,4 +626,162 @@ func programNamesContain(names []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestLooseRulesCoverProgramWildcardsAndClassSpellings(t *testing.T) {
+	t.Parallel()
+
+	const tightProgram = `{"profile_name":"p","executable_whitelist_regex":["^hostname$"],"whitelist_regex":["^hostname$"]}`
+	const tightCat = `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`
+
+	cases := []struct {
+		name  string
+		rule  string
+		loose string
+		tight string
+	}{
+		{
+			name:  "wildcard letter in program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^e.v\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "two-letter class in program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^[en]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "class range in program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^[e-o]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "bounded wildcard tail in program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^(?:(x|)(e.{0,2}))\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "POSIX class separator in repeated group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:\\S+[[:space:]]+)*\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "POSIX class operand run",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+[a-z[:space:]]*$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "POSIX class alone run",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+[[:space:][:alpha:]]*$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "class run between optional single quotes",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+'?[^,]*'?\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "class run between optional double quotes",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+\"?[^,]*\"?\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "class run between grouped optional quotes",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:')?[^,]*(?:')?\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "class run between counted optional quotes",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+'{0,1}[^,]*'{0,1}\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			profile, err := loadTestProfile(t, tc.loose)
+			if err != nil {
+				t.Fatalf("load loose profile: %v", err)
+			}
+			if findings := profile.LooseRules(); !hasFinding(findings, tc.rule) {
+				t.Fatalf("loose profile did not report %s: %+v", tc.rule, findings)
+			}
+
+			tight, err := loadTestProfile(t, tc.tight)
+			if err != nil {
+				t.Fatalf("load tight profile: %v", err)
+			}
+			if tightFindings := tight.LooseRules(); len(tightFindings) != 0 {
+				t.Fatalf("tight profile reported findings: %+v", tightFindings)
+			}
+		})
+	}
+}
+
+func TestLooseRulesAcceptQuotedOperandAndNarrowClassControls(t *testing.T) {
+	t.Parallel()
+
+	profiles := []string{
+		`{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+'[^']*'\\s+/var/log/\\S+$"]}`,
+		`{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+'[^']*'$"]}`,
+		`{"profile_name":"p","executable_whitelist_regex":["^ls$"],"whitelist_regex":["^ls\\s+[a-z]+$"]}`,
+	}
+	for _, raw := range profiles {
+		raw := raw
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+
+			profile, err := loadTestProfile(t, raw)
+			if err != nil {
+				t.Fatalf("load profile: %v", err)
+			}
+			if findings := profile.LooseRules(); len(findings) != 0 {
+				t.Fatalf("profile reported findings: %+v", findings)
+			}
+		})
+	}
+}
+
+func TestLeadingProgramsReadWildcardAndClassTokens(t *testing.T) {
+	t.Parallel()
+
+	patterns := []string{
+		`^.nv\s+\S+$`,
+		`^[en]nv\s+\S+$`,
+		`^[e-o]nv\s+\S+$`,
+		`^(?:(x|)(e.{0,2}))\s+\S+$`,
+		`^[a-z]+\s+\S+$`,
+	}
+	for _, pattern := range patterns {
+		pattern := pattern
+		t.Run(pattern, func(t *testing.T) {
+			t.Parallel()
+
+			matched := false
+			for _, candidate := range leadingPrograms(pattern) {
+				re, err := regexp.Compile("^(?:" + candidate + ")$")
+				if err == nil && re.MatchString("env") {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("leadingPrograms(%q) = %v, none matches env", pattern, leadingPrograms(pattern))
+			}
+		})
+	}
 }
