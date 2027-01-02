@@ -328,7 +328,7 @@ func splitTokenRun(s string) ([]string, bool) {
 			if i+1 >= len(s) {
 				return nil, false
 			}
-			i += 2
+			i = consumedEscapeEnd(s, i)
 		case '[':
 			end := skipClass(s, i)
 			if end >= len(s) || s[end] != ']' {
@@ -344,6 +344,45 @@ func splitTokenRun(s string) ([]string, bool) {
 		tokens = append(tokens, s[start:i])
 	}
 	return tokens, true
+}
+
+// consumedEscapeEnd returns the index after the escape atom that starts at
+// the backslash at i, reading hex and octal escapes as a single atom.
+func consumedEscapeEnd(s string, i int) int {
+	j := i + 2
+	if i+1 >= len(s) {
+		return len(s)
+	}
+	switch s[i+1] {
+	case 'x':
+		return consumedHexEscapeEnd(s, j)
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		for n := 0; n < 2 && j < len(s) && isOctalDigit(s[j]); n++ {
+			j++
+		}
+	}
+	return j
+}
+
+func consumedHexEscapeEnd(s string, j int) int {
+	if j < len(s) && s[j] == '{' {
+		if closeOffset := strings.IndexByte(s[j:], '}'); closeOffset > 0 {
+			return j + closeOffset + 1
+		}
+		return len(s)
+	}
+	for n := 0; n < 2 && j < len(s) && isHexDigit(s[j]); n++ {
+		j++
+	}
+	return j
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func isOctalDigit(b byte) bool {
+	return b >= '0' && b <= '7'
 }
 
 func consumeQuantifier(s string, i int) int {
@@ -388,7 +427,19 @@ func stripQuantifier(token string) string {
 
 func isWhitespaceToken(token string) bool {
 	base := stripQuantifier(token)
-	return base == `\s` || base == " "
+	re, err := regexp.Compile("^" + base + "$")
+	if err != nil {
+		return false
+	}
+	if !re.MatchString(" ") && !re.MatchString("\t") {
+		return false
+	}
+	for _, r := range argumentProbeRunes {
+		if re.MatchString(string(r)) {
+			return false
+		}
+	}
+	return true
 }
 
 func isOperandToken(token string) bool {
@@ -658,11 +709,7 @@ func concatTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 const maxProgramCandidates = 64
 
 func combineProgramPrefixes(prefixes, extensions []string) []string {
-	capacity := len(prefixes) * len(extensions)
-	if capacity > maxProgramCandidates {
-		capacity = maxProgramCandidates
-	}
-	out := make([]string, 0, capacity)
+	out := make([]string, 0, len(prefixes)*len(extensions))
 	bounded := len(prefixes) > 1 && len(extensions) > 1
 	for _, prefix := range prefixes {
 		for _, extension := range extensions {
@@ -766,4 +813,124 @@ func allWhitespaceExpressions(subs []*syntax.Regexp) bool {
 		}
 	}
 	return true
+}
+
+// classRunScan holds the context of a scan for an open character-class run.
+type classRunScan struct {
+	repeated bool
+	quoted   bool
+}
+
+// openClassRun reports whether the pattern body holds a broad character class
+// outside a quoted literal span, repeated without a bound either by its own
+// quantifier or by an enclosing group.
+func openClassRun(body string) bool {
+	return (classRunScan{}).scan(body)
+}
+
+func (s classRunScan) scan(body string) bool {
+	for i := 0; i < len(body); {
+		next, found := s.step(body, i)
+		if found {
+			return true
+		}
+		i = next
+	}
+	return false
+}
+
+func (s classRunScan) step(body string, i int) (int, bool) {
+	switch body[i] {
+	case '\\':
+		return i + 2, false
+	case '\'', '"':
+		return s.quoteStep(body, i)
+	case '[':
+		return s.classStep(body, i)
+	case '(':
+		return s.groupStep(body, i)
+	default:
+		return i + 1, false
+	}
+}
+
+func (s classRunScan) quoteStep(body string, i int) (int, bool) {
+	end := closingQuoteIndex(body, i)
+	if end < 0 {
+		return i + 1, false
+	}
+	inner := s
+	inner.quoted = true
+	return end + 1, inner.scan(body[i+1 : end])
+}
+
+func closingQuoteIndex(body string, i int) int {
+	quote := body[i]
+	for j := i + 1; j < len(body); j++ {
+		switch body[j] {
+		case '\\':
+			j++
+		case '[':
+			j = skipClass(body, j)
+		case quote:
+			return j
+		}
+	}
+	return -1
+}
+
+func (s classRunScan) classStep(body string, i int) (int, bool) {
+	end := skipClass(body, i)
+	if end >= len(body) || body[end] != ']' {
+		return len(body), false
+	}
+	class := body[i : end+1]
+	repeated := s.repeated || unboundedQuantifierFollows(body[end+1:])
+	if !s.quoted && repeated && classCanSplitWords(class) {
+		return end + 1, true
+	}
+	return end + 1, false
+}
+
+func (s classRunScan) groupStep(body string, i int) (int, bool) {
+	end := matchingParen(body, i)
+	if end < 0 {
+		return i + 1, false
+	}
+	inner := s
+	inner.repeated = s.repeated || unboundedQuantifierFollows(body[end+1:])
+	return end + 1, inner.scan(body[i+1 : end])
+}
+
+func unboundedQuantifierFollows(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	if rest[0] == '*' || rest[0] == '+' {
+		return true
+	}
+	if rest[0] != '{' {
+		return false
+	}
+	_, ok := braceQuantifierEnd(rest, 0)
+	return ok
+}
+
+// classCanSplitWords reports whether a character class can stand in for
+// argument words: it accepts whitespace and at least one ordinary argument
+// character.
+func classCanSplitWords(class string) bool {
+	re, err := regexp.Compile("^" + class + "$")
+	if err != nil {
+		return false
+	}
+	if !re.MatchString(" ") && !re.MatchString("\t") {
+		return false
+	}
+	for _, r := range argumentProbeRunes {
+		if re.MatchString(string(r)) {
+			return true
+		}
+	}
+	return false
 }

@@ -1,6 +1,10 @@
 package rules
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestLooseRulesCoverRemainingShapeVariants(t *testing.T) {
 	t.Parallel()
@@ -94,6 +98,282 @@ func TestLooseRulesCoverRemainingShapeVariants(t *testing.T) {
 			rule:  RuleFileWriter,
 			loose: `{"profile_name":"p","whitelist_regex":["^/bin/(cp|tee)\\s+\\S+$"]}`,
 			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+-f$"]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			profile, err := loadTestProfile(t, tc.loose)
+			if err != nil {
+				t.Fatalf("load loose profile: %v", err)
+			}
+			if findings := profile.LooseRules(); !hasFinding(findings, tc.rule) {
+				t.Fatalf("loose profile did not report %s: %+v", tc.rule, findings)
+			}
+
+			tight, err := loadTestProfile(t, tc.tight)
+			if err != nil {
+				t.Fatalf("load tight profile: %v", err)
+			}
+			if tightFindings := tight.LooseRules(); len(tightFindings) != 0 {
+				t.Fatalf("tight profile reported findings: %+v", tightFindings)
+			}
+		})
+	}
+}
+
+func TestLeadingProgramsReadParsedPattern(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		pattern string
+		want    string
+	}{
+		{name: "plain name", pattern: `^hostname$`, want: "hostname"},
+		{name: "absolute path", pattern: `^/usr/bin/env$`, want: "env"},
+		{name: "alternation", pattern: `^(env|nohup)\s+\S+$`, want: "env,nohup"},
+		{name: "path alternation", pattern: `^/usr/bin/(env|nohup)$`, want: "env,nohup"},
+		{name: "optional path prefix", pattern: `^/(?:usr/)?bin/(env|nohup)$`, want: "env,nohup"},
+		{name: "optional argument group", pattern: `^df(?: -h|-k|-T)?$`, want: "df,df-"},
+		{name: "named capture group", pattern: `^(?P<x>env)\s+\S+$`, want: "env"},
+		{name: "hex escaped name", pattern: `^\x65nv\s+\S+$`, want: "env"},
+		{name: "hex escaped path", pattern: `^\x2fusr\x2fbin\x2fenv\s+\S+$`, want: "env"},
+		{name: "braced hex escape", pattern: `^\x{65}nv\s+\S+$`, want: "env"},
+		{name: "octal escape", pattern: `^\145nv\s+\S+$`, want: "env"},
+		{name: "other octal letter", pattern: `^\141nv\s+\S+$`, want: "anv"},
+		{name: "character class letter", pattern: `^[e]nv\s+\S+$`, want: "env"},
+		{name: "inline flag group", pattern: `(?i:^env\s+\S+$)`, want: "env"},
+		{name: "upper case name", pattern: `^ENV\s+\S+$`, want: "env"},
+		{name: "upper case path with flag", pattern: `(?i)^/USR/BIN/ENV\s+\S+$`, want: "env"},
+		{name: "leading whitespace name", pattern: `^\s*env\s+\S+$`, want: "env"},
+		{name: "leading whitespace path", pattern: `^\s*/usr/bin/env\s+\S+$`, want: "env"},
+		{name: "mixed alternation whitespace first", pattern: `^( env|nohup)\s+\S+$`, want: "nohup"},
+		{name: "mixed alternation whitespace second", pattern: `^(env| nohup)\s+\S+$`, want: "env"},
+		{name: "mixed path alternation whitespace first", pattern: `^/usr/bin/( env|nohup)\s+\S+$`, want: "nohup"},
+		{name: "mixed path alternation whitespace second", pattern: `^/usr/bin/(env| nohup)\s+\S+$`, want: "env"},
+		{name: "mixed non-capturing alternation", pattern: `^(?: env|nohup)\s+\S+$`, want: "nohup"},
+		{name: "mixed path alternation without operand", pattern: `^/usr/bin/( env|nohup)$`, want: "nohup"},
+		{name: "mixed whitespace escape member", pattern: `^(\senv|nohup)\s+\S+$`, want: "nohup"},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := strings.Join(leadingPrograms(tc.pattern), ",")
+			if got != tc.want {
+				t.Fatalf("leadingPrograms(%q) = %q, want %q", tc.pattern, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLeadingProgramsReadWideAlternation(t *testing.T) {
+	t.Parallel()
+
+	const leaders = "abcdefghijklmnopqrstuvwxyz0123456789"
+	fillers := make([]string, 0, 64)
+	for i := 0; i < 64; i++ {
+		fillers = append(fillers, fmt.Sprintf("%c%d", leaders[i%len(leaders)], i))
+	}
+	cases := []struct {
+		name  string
+		names []string
+	}{
+		{name: "launchers last", names: append(append([]string{}, fillers...), "env", "nohup")},
+		{name: "launchers first", names: append([]string{"env", "nohup"}, fillers...)},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pattern := "^(" + strings.Join(tc.names, "|") + `)\s+\S+$`
+			got := leadingPrograms(pattern)
+			if len(got) != len(tc.names) {
+				t.Fatalf("leadingPrograms(%d members) returned %d names, want %d", len(tc.names), len(got), len(tc.names))
+			}
+			for _, want := range []string{"env", "nohup"} {
+				if !leadingProgramsName(got, want) {
+					t.Fatalf("leadingPrograms did not name %s: %v", want, got)
+				}
+			}
+
+			profileJSON := fmt.Sprintf(`{"profile_name":"p","whitelist_regex":[%q]}`, pattern)
+			profile, err := loadTestProfile(t, profileJSON)
+			if err != nil {
+				t.Fatalf("load wide alternation profile: %v", err)
+			}
+			if findings := profile.LooseRules(); !hasFinding(findings, RuleProgramLauncher) {
+				t.Fatalf("wide alternation profile did not report %s: %+v", RuleProgramLauncher, findings)
+			}
+		})
+	}
+}
+
+func leadingProgramsName(names []string, want string) bool {
+	for _, name := range names {
+		if name == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLooseRulesCoverProgramAndClassRunSpellings(t *testing.T) {
+	t.Parallel()
+
+	const tightProgram = `{"profile_name":"p","executable_whitelist_regex":["^hostname$"],"whitelist_regex":["^hostname$"]}`
+	const tightCat = `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`
+
+	cases := []struct {
+		name  string
+		rule  string
+		loose string
+		tight string
+	}{
+		{
+			name:  "escaped program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\x65nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "escaped program path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\x2fusr\\x2fbin\\x2fenv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "braced escape program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\x{65}nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "octal escape program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\145nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "character class program letter",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^[e]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "named group program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^(?P<x>env)\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "inline flag group program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["(?i:^env\\s+\\S+$)"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "upper case program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^ENV\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "upper case program path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["(?i)^/USR/BIN/ENV\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "leading whitespace before program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\s*env\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "leading whitespace before program path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\s*/usr/bin/env\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "escaped executable allowlist entry",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^\\x2fusr\\x2fbin\\x2fenv$"],"whitelist_regex":["^\\x2fusr\\x2fbin\\x2fenv$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "mixed alternation member program name",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^( env|nohup)\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "mixed alternation member program path",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^/usr/bin/( env|nohup)\\s+\\S+$"]}`,
+			tight: `{"profile_name":"p","whitelist_regex":["^/usr/bin/hostname\\s+-f$"]}`,
+		},
+		{
+			name:  "class run before a fixed tail",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+[^,]*\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "class run before an operand tail",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^head$"],"whitelist_regex":["^head\\s+[^,]*\\S*$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "bounded-look class run",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+[^,]{1,}\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "grouped class run",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:[^,])*\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "escaped space separator in repeated group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:\\S+\\ \\S+)*\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "escaped tab separator in repeated group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:\\S+\\t\\S+)*\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "hex escaped separator in repeated group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:\\S+\\x20\\S+)*\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "octal escaped separator in repeated group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:\\S+\\040\\S+)*\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "class separator in repeated group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:\\S+[ ]\\S+)*\\S+$"]}`,
+			tight: tightCat,
 		},
 	}
 

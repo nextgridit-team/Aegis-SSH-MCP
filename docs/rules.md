@@ -324,7 +324,9 @@ The checks are:
 1. `unrestricted-arguments` — a whitelist pattern leaves the argument tail
    open (`(\s+.*)?$`, `\s.*$`, a character-class run or an unlimited repeated
    operand group, in any equivalent spelling or ordering), so options and
-   operands the author did not review also pass.
+   operands the author did not review also pass. The pattern is parsed before
+   it is judged, so equivalent spellings of a character class, a separator or
+   a repeated group are judged alike, wherever they sit in the pattern.
    Tighter example: `^df(?: -h|-k|-T)?$`.
 2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
    with `$`, so it matches part of the value and accepts trailing text or a

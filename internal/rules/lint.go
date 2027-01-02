@@ -355,6 +355,9 @@ func openArgumentTail(raw string) bool {
 	if trailingOpenClass(body) {
 		return true
 	}
+	if openClassRun(body) {
+		return true
+	}
 	if operandGroupTail(body) {
 		return true
 	}
