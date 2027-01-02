@@ -58,15 +58,15 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-SSH-MCP/main/
 The installer checks Docker, Compose, the port and the folder before changing
 anything, and says in one sentence what is missing. It creates
 `~/aegis-ssh-mcp` with `docker-compose.yml`, `compose.local.yaml`, the bundled
-rule profiles, `configs/`, `keys/` and `.env`. For the first host it asks for
+rule profiles, `configs/`, `keys/`, `state/` and `.env`. For the first host it asks for
 the name, address, SSH port (default 22), SSH user and rule profile (default
 `readonly-safe`). Because the script itself arrives on standard input, the
 questions are read from the terminal.
 
 It creates a dedicated Ed25519 key for this gateway and a random 64-character
 hex bearer token. It never uses or copies a key from `~/.ssh`. The private key
-is mode `0600`, `keys/` and `configs/` are mode `0700`, configs are mode `0600`
-and `.env` is mode `0600`. The generated `compose.local.yaml` runs the
+is mode `0600`, `keys/`, `configs/` and `state/` are mode `0700`, configs are
+mode `0600` and `.env` is mode `0600`. The generated `compose.local.yaml` runs the
 container as your numeric user and group, so the container can read the `0600`
 config and key through the read-only bind mounts and no permission is widened.
 The image itself still uses its nonroot user `65532` in `Dockerfile`.
@@ -223,6 +223,143 @@ Some containers, such as the Unraid template in [docs/unraid.md](unraid.md), can
 On a start where `configs/<host-name>.json` does not exist, it creates the config (mode `0600`, with a new random 64-character hex bearer token), an Ed25519 key pair `keys/<host-name>_ed25519` and `keys/<host-name>_ed25519.pub` (mode `0600`) and, when TLS is enabled and both certificate files are missing, a self-signed certificate and key (certificate `0644`, key `0600`; valid for ten years for `localhost`, `127.0.0.1`, `::1` and the `AEGIS_SSE_BASE_URL` host). Directories are created `0700`. Files belong to the user the container runs as (`65532` in the image, `99:100` under the Unraid template).
 
 Existing files are never replaced: when the host config exists the host step does nothing, and a key or certificate file that exists without its partner stops startup with a message instead of being overwritten. A missing or invalid setting stops startup with a message naming the setting and creates nothing. The log lists the created file paths only; the token and key material are never written to the log. Read the token from `configs/<host-name>.json` in the configs directory and the public key from `keys/<host-name>_ed25519.pub`.
+
+## Deciding pending rule requests
+
+When an agent files a rule request for a command refused only by the host's
+allow list (`aegis_request_<alias>`), the request waits in the shared rule
+request state file. The operator decides it with the gateway's own `requests`
+command, run where the operator already controls the gateway's files. The
+command reads no network input and opens no listener: approval authority stays
+with the same person who can edit a rule profile by hand.
+
+### State directory
+
+The gateway and the command share one state file, `rule-requests.state`, in the
+rule request state directory:
+
+- `AEGIS_STATE_DIR` overrides the directory;
+- otherwise it is the `state` directory beside `AEGIS_CONFIGS_DIR` (`/state`
+  beside `/configs` in the container, `state` beside `./configs` in a checkout).
+
+The directory is created `0700` and the state file `0600`; it holds the
+requested commands and rules, so keep it as private as `configs/`. The shipped
+Compose file mounts `./state` at `/state`, the one writable mount. The
+installer creates that folder `0700` on new installs and updates. If the
+directory cannot be written, the gateway logs a warning at start, keeps
+pending requests in memory only and the operator command cannot see them;
+mount a writable state directory to use the flow.
+
+### List pending requests
+
+On a checkout with Go 1.27 or newer:
+
+```sh
+go run . requests list
+```
+
+With the published image, mounted with the same directories (the running
+gateway mounts `rules` read-only, so the one-shot command needs its own
+writable mount to approve):
+
+```sh
+docker run --rm \
+  -v "$PWD/configs:/configs:ro" \
+  -v "$PWD/rules:/rules" \
+  -v "$PWD/state:/state" \
+  -e AEGIS_CONFIGS_DIR=/configs -e AEGIS_RULES_DIR=/rules -e AEGIS_STATE_DIR=/state \
+  ghcr.io/nextgridit-team/aegis-ssh-mcp:latest requests list
+```
+
+The list prints each pending request's ID, host (and target host for a dynamic
+profile), the normalized command that triggered it, the derived anchored rule
+and the filing time. Active denial cooldowns are listed below it.
+
+### Approve a request
+
+```sh
+aegis-ssh-mcp requests approve <request-id>
+```
+
+The command checks the rule and the whole rules directory with the same strict
+loader the gateway uses, then prints a confirmation:
+
+- the request, host, command, derived rule and the rule profile file to edit;
+- **what the rule allows**: the requested command and any neighbouring commands
+  (an extra operand, an unknown option, `--help`, a shortened command or a
+  replaced last argument) the rule now admits;
+- **nearest commands the rule still refuses**. When none of the checked
+  neighbours is refused, the confirmation says the rule is broader than the
+  request, so a broader rule is a visible decision.
+
+Type `y` to write the rule, or pass `--yes` to skip the prompt. To edit the
+rule before approving, pass `--rule '<pattern>'` (for example
+`--rule '^df(\s+-h)?$'`): the edited pattern replaces the derived rule, must
+start with `^` and end with an unescaped `$`, must compile, must allow the
+requested command and must not already be in the profile. A rule that does not
+parse or is not anchored at both ends fails the approval and nothing is
+written. An approval also refuses to add a rule when the command is already
+allowed by a later manual edit of the profile; deny the stale request to remove
+it.
+
+An approval writes the pattern into the host's rule profile `whitelist_regex`
+array, replacing the file atomically. The gateway's existing rule watcher
+reloads the profile without a restart, and a failed reload keeps the previously
+active profiles. The decision is then recorded for the gateway's audit log; a
+decision made while the gateway is stopped is written at its next start.
+
+### Deny a request
+
+```sh
+aegis-ssh-mcp requests deny <request-id>
+```
+
+A denial removes the pending request and remembers the denied command shape for
+that host for 24 hours. Filing the same shape again on that host during the
+cooldown is refused (`AEGIS BLOCKED - a rule request for this command was
+denied and cannot be filed again until the denial cooldown ends`) and adds no
+request. Other commands, other hosts and, for a dynamic profile, other target
+hosts are unaffected. Denials live in the same state file, so the running
+gateway applies them without a restart: it reads the state file on each filing,
+and a state file that cannot be parsed refuses new filings instead of starting
+empty. Expired denials are pruned.
+
+### Audit records
+
+The gateway writes one audit record for each approval and denial, linked to the
+filed request's record by `request_id`:
+
+- `actor` is `operator:<name>`, the local account that ran the command;
+- `operation_class` is `rule_request_approval` or `rule_request_denial`;
+- `decision` is `PASS` for an approval and `FAIL` for a denial;
+- `rule_decision` is `approved` or `denied`;
+- `request_id`, `configured_host`, `target_host` (dynamic profile),
+  `requested_command` and `derived_rule` repeat the request's values;
+- on an approval that edited the rule, `approved_rule` holds the rule that was
+  written.
+
+Decision records wait in the state file until the gateway writes them, so a
+decision made while the gateway is stopped is recorded at its next start; the
+running gateway writes them when the state file changes.
+
+### Undo an approval
+
+An approval is an ordinary rule in the host's rule profile. To undo it, remove
+the pattern from the profile's `whitelist_regex` array and save the file; the
+gateway reloads the profile without a restart. Confirm the rule is gone by
+checking the command through `aegis_check_<alias>`. The audit records of the
+approval and of later calls stay in the audit log.
+
+The bundled Unraid template keeps rule profiles inside the read-only image, so
+`deny` works there but `approve` needs a writable rules directory: point
+`AEGIS_RULES_DIR` at a folder in appdata holding the profiles you use.
+
+### Exit codes
+
+- `0` the command completed (listed, approved or denied);
+- `1` the command did not complete (unknown request, refused rule, declined
+  confirmation, state or profile problem);
+- `2` usage error.
 
 ## Upgrade
 
@@ -451,6 +588,19 @@ the strict-mode decision and an rsyslog example.
   environment variable; the server must allow it with `AcceptEnv AEGIS_REQ`).
   Existing config files load unchanged. `host_key_fingerprint`
   and `pinned_hosts` remain required as of the host-identity release.
+- **Rule request state and operator command**: pending rule requests and denial
+  cooldowns are now kept in `rule-requests.state` in a state directory
+  (`AEGIS_STATE_DIR`, default the `state` directory beside
+  `AEGIS_CONFIGS_DIR`), shared with the new
+  `aegis-ssh-mcp requests list|approve|deny` command. The shipped Compose file
+  mounts `./state` at `/state`; an existing installation that updates only the
+  image keeps working with pending requests in memory only and a warning in
+  the log until the folder is mounted. Denials block a repeated request for
+  the same command shape on the same host for 24 hours. Approval and denial
+  add audit records with actor `operator:<name>` and the fields
+  `rule_decision`, `approved_rule` (edited approvals only), `request_id`,
+  `requested_command` and `derived_rule`; existing parsers ignore the new
+  fields. See [Deciding pending rule requests](#deciding-pending-rule-requests).
 - **Command limits on update**: the gateway now bounds commands per host and
   caller key. `max_commands_per_minute` (default 30) and
   `max_concurrent_commands` (default 4) are new optional fields, so an existing

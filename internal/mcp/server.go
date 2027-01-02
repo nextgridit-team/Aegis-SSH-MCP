@@ -43,8 +43,14 @@ type AegisServer struct {
 
 	// ruleRequests keeps the bounded pending rule request list per host.  It
 	// is created with the server and kept across config reloads; a removed
-	// host's pending requests are dropped.
+	// host's pending requests are dropped.  When the state directory is
+	// usable it is shared with the operator's requests command.
 	ruleRequests *rulerequest.Store
+
+	// ruleRequestStateDir is the directory holding the shared rule request
+	// state file, watched so decision records reach the audit log promptly.
+	// It is empty when the store fell back to memory only.
+	ruleRequestStateDir string
 
 	watcher    *fsnotify.Watcher
 	configsDir string
@@ -79,11 +85,17 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		server.WithToolCapabilities(true),
 	)
 
+	ruleRequests, stateDir := openRuleRequestStore(configsDir, logger)
+
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("create fsnotify watcher: %w", err)
 	}
-	for _, dir := range []string{configsDir, rulesDir} {
+	watchDirs := []string{configsDir, rulesDir}
+	if stateDir != "" {
+		watchDirs = append(watchDirs, stateDir)
+	}
+	for _, dir := range watchDirs {
 		if err := watcher.Add(dir); err != nil {
 			watcher.Close()
 			return nil, fmt.Errorf("watch %s: %w", dir, err)
@@ -91,22 +103,23 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	}
 
 	a := &AegisServer{
-		mcpSrv:            mcpSrv,
-		ruleEngine:        ruleEngine,
-		logger:            logger,
-		limits:            limit.NewGuard(nil),
-		refusals:          newRefusalRecorder(nil),
-		ruleRequests:      rulerequest.NewStore(),
-		watcher:           watcher,
-		configsDir:        configsDir,
-		rulesDir:          rulesDir,
-		configs:           make(map[string]*config.HostConfig),
-		apiKeyAliases:     make(map[string]string),
-		pathAliases:       make(map[string]string),
-		sseServers:        make(map[string]http.Handler),
-		streamableServers: make(map[string]*streamableHostHandler),
-		sessionAccess:     make(map[string]accessContext),
-		stopCh:            make(chan struct{}),
+		mcpSrv:              mcpSrv,
+		ruleEngine:          ruleEngine,
+		logger:              logger,
+		limits:              limit.NewGuard(nil),
+		refusals:            newRefusalRecorder(nil),
+		ruleRequests:        ruleRequests,
+		ruleRequestStateDir: stateDir,
+		watcher:             watcher,
+		configsDir:          configsDir,
+		rulesDir:            rulesDir,
+		configs:             make(map[string]*config.HostConfig),
+		apiKeyAliases:       make(map[string]string),
+		pathAliases:         make(map[string]string),
+		sseServers:          make(map[string]http.Handler),
+		streamableServers:   make(map[string]*streamableHostHandler),
+		sessionAccess:       make(map[string]accessContext),
+		stopCh:              make(chan struct{}),
 	}
 
 	hooks.AddAfterListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
@@ -150,6 +163,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		watcher.Close()
 		return nil, fmt.Errorf("sync configs: %w", err)
 	}
+	a.flushRuleRequestDecisions()
 
 	a.mu.RLock()
 	hostCount := len(a.configs)
@@ -179,6 +193,7 @@ func (a *AegisServer) Stop() {
 			_ = httpSrv.Shutdown(ctx)
 		}
 		a.refusals.Flush(a.logger)
+		a.flushRuleRequestDecisions()
 		_ = a.watcher.Close()
 	})
 }
@@ -274,8 +289,12 @@ func (a *AegisServer) syncConfigs() error {
 
 	a.closeStreamableHosts(removed)
 	a.applyToolChanges(previous, cfgs, removed)
-	for _, alias := range removed {
-		a.ruleRequests.DropHost(alias)
+	activeHosts := make(map[string]bool, len(cfgs))
+	for _, cfg := range cfgs {
+		activeHosts[cfg.Alias] = true
+	}
+	if err := a.ruleRequests.RetainHosts(activeHosts); err != nil {
+		a.logger.System("sync_configs", "ERROR", "rule request state: "+err.Error())
 	}
 	a.warnUnredactedCommandLogging(cfgs)
 	return nil
@@ -406,12 +425,19 @@ func (a *AegisServer) runWatcher() {
 }
 
 func (a *AegisServer) handleFSEvent(event fsnotify.Event) {
-	if filepath.Ext(event.Name) != ".json" {
+	base := filepath.Base(event.Name)
+	isStateFile := a.ruleRequestStateDir != "" &&
+		base == rulerequest.StateFileName &&
+		filepath.Clean(filepath.Dir(event.Name)) == filepath.Clean(a.ruleRequestStateDir)
+	if filepath.Ext(event.Name) != ".json" && !isStateFile {
 		return
 	}
 
 	if event.Has(fsnotify.Create) || event.Has(fsnotify.Write) {
 		time.Sleep(50 * time.Millisecond)
+	}
+	if isStateFile {
+		a.flushRuleRequestDecisions()
 	}
 
 	switch filepath.Clean(filepath.Dir(event.Name)) {
@@ -422,6 +448,25 @@ func (a *AegisServer) handleFSEvent(event fsnotify.Event) {
 	case filepath.Clean(a.rulesDir):
 		a.reloadRules()
 	}
+}
+
+// openRuleRequestStore opens the shared rule request state file beside the
+// configs directory.  When the state directory cannot be prepared the server
+// keeps working with an in-memory list and says so, because existing
+// installations may run without a writable state mount.
+func openRuleRequestStore(configsDir string, logger *audit.Logger) (*rulerequest.Store, string) {
+	stateDir := rulerequest.ResolveStateDir(configsDir)
+	store, err := rulerequest.Open(filepath.Join(stateDir, rulerequest.StateFileName))
+	if err == nil {
+		return store, stateDir
+	}
+	reason := fmt.Sprintf(
+		"rule request state file in %s is unavailable: %v; pending requests are kept in memory only and the operator requests command cannot see them",
+		stateDir, err,
+	)
+	_, _ = fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: %s\n", reason)
+	logger.System("rule_request_state", "ERROR", reason)
+	return rulerequest.NewStore(), ""
 }
 
 // sanitizeAlias converts an alias into a valid MCP tool-name suffix by

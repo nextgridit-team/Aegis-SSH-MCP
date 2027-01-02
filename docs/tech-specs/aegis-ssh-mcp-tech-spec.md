@@ -88,13 +88,20 @@ itself with `rules.DerivedRequestRule`: the executable and literal arguments of
 the single parsed command, every regular-expression character quoted with
 `regexp.QuoteMeta`, anchored at both ends (`^...$`), so the pattern admits only
 that command. The normalized command text that is stored is bounded at 1000
-characters; a longer command is refused. The request is stored in
-`internal/rulerequest` in a bounded per-host pending list: at most 64 pending
+characters; a longer command is refused. The request is stored in the shared
+rule request state file `rule-requests.state` in the rule request state
+directory (`AEGIS_STATE_DIR`, default the `state` directory beside the configs
+directory; the gateway and the operator's `requests` command share it under an
+exclusive file lock) in a bounded per-host pending list: at most 64 pending
 requests per host; the same normalized command for the same target host
 returns the existing request ID and adds no entry (a different caller-named
 target host of a dynamic profile is a separate request); over the bound the
-call is refused and nothing is stored; a removed host's pending requests are
-dropped. A rule request call counts toward the host's command limits like a
+call is refused and nothing is stored; a removed host's pending requests and
+denials are dropped. A state file that cannot be read or parsed refuses new
+filings rather than starting empty, and the gateway keeps requests in memory
+only with a startup warning when the state directory itself cannot be written.
+A denied command shape cannot be filed again for the same host for 24 hours. A
+rule request call counts toward the host's command limits like a
 real call: it spends the caller's `max_commands_per_minute` budget and is
 subject to `max_concurrent_commands`, holding a running place only while the
 request call runs. The answer names only the request ID
@@ -105,9 +112,21 @@ filed request writes an audit record with `rule_request: true`, `request_id`,
 `requested_command`, `derived_rule` and, for a dynamic profile, `target_host`
 with the caller-named target host whether or not `log_commands` is enabled
 (redacted with the host's patterns when redaction is on), and is always
-written in full. Approval authority stays with the gateway operator; the flow
-adds no notification channel and no network surface, and profile evolution
-under human supervision is part of the product's scope.
+written in full. Approval authority stays with the gateway operator, who
+decides pending requests with the gateway's own
+`aegis-ssh-mcp requests list|approve|deny` command: approve checks the derived
+or edited anchored rule with the same strict rule loader and the whole rules
+directory, shows what the rule allows and its nearest refusals, and writes the
+rule into the host's profile's `whitelist_regex` array for the existing reload
+to apply; deny removes the request and records the 24-hour denial cooldown.
+Approval and denial queue an audit record in the state file that the gateway
+writes (at start, on the state-file change and on stop) with `actor`
+`operator:<name>`, `operation_class` `rule_request_approval` or
+`rule_request_denial`, `decision` `PASS` or `FAIL`, `rule_decision`,
+`approved_rule` when the rule was edited, and the request's `request_id`,
+`requested_command` and `derived_rule`. The flow adds no notification channel
+and no network surface, and profile evolution under human supervision is part
+of the product's scope.
 
 Refused calls, including refused checks, are recorded individually up to a
 small budget per caller actor and configured host alias in each one-minute
@@ -331,6 +350,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |-- command
 |   |   |-- command.go
 |   |   |-- command_test.go
+|   |   |-- format.go
+|   |   |-- format_test.go
 |   |   |-- fuzz_test.go
 |   |   `-- shellwords_test.go
 |   |-- config
@@ -360,6 +381,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
+|   |   |-- rule_request_decision.go
+|   |   |-- rule_request_decision_test.go
 |   |   |-- rule_request_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
@@ -390,7 +413,18 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |-- redact
 |   |   |-- redact.go
 |   |   `-- redact_test.go
+|   |-- ruleadmin
+|   |   |-- approve.go
+|   |   |-- cli.go
+|   |   |-- deny.go
+|   |   |-- display.go
+|   |   |-- list.go
+|   |   |-- preview.go
+|   |   `-- ruleadmin_test.go
 |   |-- rulerequest
+|   |   |-- decisions.go
+|   |   |-- state_test.go
+|   |   |-- stateio.go
 |   |   |-- store.go
 |   |   `-- store_test.go
 |   |-- rules
@@ -407,6 +441,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- pathguard_test.go
 |   |   |-- pipeline_fuzz_test.go
 |   |   |-- pipeline_oracle_test.go
+|   |   |-- profile_edit.go
+|   |   |-- profile_edit_test.go
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
@@ -428,6 +464,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- keys
 |   `-- .gitkeep
 |-- main.go
+|-- main_requests.go
+|-- main_requests_test.go
 |-- main_test.go
 |-- rules
 |   |-- debian-ops.json
@@ -477,8 +515,11 @@ Directory resolution behavior:
 
 - `AEGIS_CONFIGS_DIR` overrides config path
 - `AEGIS_RULES_DIR` overrides rule path
+- `AEGIS_STATE_DIR` overrides the rule request state directory; otherwise it is the `state` directory beside `AEGIS_CONFIGS_DIR`
 - otherwise local `configs/` and `rules/` are preferred from the repo root
 - final fallback is `/configs` and `/rules` for container runs
+
+`aegis-ssh-mcp requests list|approve|deny` runs the operator's rule request command with the same directory resolution and exits 0, 1 or 2 as described in [docs/operations.md](../operations.md#deciding-pending-rule-requests).
 
 ### HTTP transport environment variables
 
@@ -624,6 +665,8 @@ Responsibilities:
 - validate the first command's executable, arguments, and legacy full-command shapes, marking a whitelist-only refusal with `AllowListMiss`
 - validate pipeline filter segments against the allowed filter list, options and operands
 - derive the anchored rule request pattern from a single-segment command with `DerivedRequestRule`, refusing a piped command and bounding the normalized command text
+- validate an operator-approved rule pattern (`ValidateRulePattern`: single line, anchored at both ends with an unescaped `$`, valid regex) and prepare a profile with it appended to `whitelist_regex` (`PrepareProfileWithRule`), checking the candidate profile and the whole rules directory through the same strict loader an Engine reload uses; refuse a pattern already present
+- validate a parsed command against a loaded profile with `ValidateWithProfile`, the same checks `Engine.Validate` runs
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
 
 Validation order:
@@ -645,12 +688,24 @@ Operator note:
 
 Responsibilities:
 
-- keep the bounded in-memory pending rule request list per configured host
+- keep the bounded pending rule request list per configured host, active denial cooldowns and decision records waiting for the audit log, in an in-memory store or in the shared state file `rule-requests.state` (`Open`) guarded by an exclusive lock file and written atomically with mode 0600
 - store the caller-named target host of a dynamic profile with the request
-- assign a random 128-bit hex request ID for each new request
+- assign a random 128-bit hex request ID for each new request, also used for decision records, trying at most three times
 - return the existing request for a repeated normalized command and target host without adding an entry
-- refuse a new request when a host holds 64 pending requests (`ErrPendingListFull`) or the target host, command or rule text exceeds 4096 characters (`ErrTextTooLong`), storing nothing on any error
-- drop a host's pending requests when the host is removed from the configuration
+- refuse a new request when a host holds 64 pending requests (`ErrPendingListFull`), the target host, command or rule text exceeds 4096 characters (`ErrTextTooLong`), or the command shape is inside a denial cooldown for that host and target (`ErrDenied`, 24 hours); store nothing on any error
+- refuse any operation on a state file that cannot be decoded strictly (unknown fields, repeated keys, unsupported version, invalid entries) so a damaged file never starts an empty state
+- record `Approve` (final rule, noting an edited rule) and `Deny` (denial with expiry) decisions, queue at most 256 (`ErrDecisionQueueFull`), and remove a host's pending requests and denials when the host is removed from the configuration while keeping undelivered decision records
+
+### `internal/ruleadmin`
+
+Responsibilities:
+
+- implement the operator's `aegis-ssh-mcp requests list|approve|deny` command (`RunCLI`), reading no network input and opening no listener
+- list pending requests with host, target host, command, derived rule and filing time, plus active denial cooldowns
+- for approval, resolve the host config and its rule profile file, validate the derived or edited rule and the updated rules directory through `internal/rules`, refuse a command already allowed by the profile, and build the confirmation preview: the requested command, neighbouring commands the rule now allows and neighbouring commands it still refuses
+- write the updated profile atomically after the operator confirms (or passes `--yes`), then record the decision; restore the previous profile when recording fails
+- deny a pending request and report the cooldown expiry
+- exit 0 on success, 1 when the command did not complete, 2 on a usage error
 
 ### `internal/ssh`
 
@@ -692,6 +747,12 @@ Responsibilities:
   normalized `requested_command` and the anchored `derived_rule`, with the
   command and rule bounded and redacted by the host's patterns, and `target_host`
   for a dynamic profile whether or not `log_commands` is enabled
+- on an operator rule request decision record the `actor` as
+  `operator:<name>`, `operation_class` `rule_request_approval` or
+  `rule_request_denial`, `decision` `PASS` or `FAIL`, `rule_decision`
+  `approved` or `denied`, the request's `request_id`, `requested_command`,
+  `derived_rule` and dynamic `target_host`, and `approved_rule` when an
+  approval edited the derived rule
 - on the PASS record of an executed command for a host that enables
   `send_request_id`, record `request_id_delivery` as `accepted` or `refused`
   for what the server answered to the `AEGIS_REQ` env request; omit the field
@@ -897,11 +958,13 @@ Watched directories:
 
 - `configs/`
 - `rules/`
+- the rule request state directory (default `state/`)
 
 Behavior:
 
 - config changes trigger a full config rescan
 - rule changes trigger a full rules reload
+- a change to the rule request state file flushes queued operator decision records to the audit log; the gateway reads the state file fresh on each filing, so denial cooldowns apply without a restart
 - host config updates refresh live config and replace the live MCP tool description and arguments
 - adding a host registers its MCP tool without restarting Aegis
 - removing a host deletes it from the in-memory registry and from the live MCP tool list
@@ -936,6 +999,7 @@ Compose behavior:
   - `./rules` -> `/rules`
   - `./keys` -> `/keys`
   - `./certs` -> `/certs` (commented out by default; see below)
+- mounts writable: `./state` -> `/state` (rule request state shared with the operator's `requests` command)
 - publishes the configured SSE port on the host loopback interface (`127.0.0.1`) only
 
 Current compose env defaults:
@@ -943,6 +1007,7 @@ Current compose env defaults:
 - `AEGIS_TRANSPORT=sse`
 - `AEGIS_CONFIGS_DIR=/configs`
 - `AEGIS_RULES_DIR=/rules`
+- `AEGIS_STATE_DIR=/state`
 - `AEGIS_SSE_ADDR=:8443`
 - `AEGIS_SSE_BASE_URL=http://localhost:8443`
 - `AEGIS_SSE_BASE_PATH=/mcp`

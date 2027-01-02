@@ -25,6 +25,10 @@ const bannerFormat = `
 `
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "requests" {
+		os.Exit(runRequestsCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	_, _ = fmt.Fprintf(os.Stderr, bannerFormat, version.Version)
 
 	logger, err := newAuditLogger()

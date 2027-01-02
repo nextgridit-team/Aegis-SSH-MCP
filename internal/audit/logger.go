@@ -91,8 +91,16 @@ type Entry struct {
 	// allow.  It is written on rule request records only.
 	RequestedCommand string `json:"requested_command,omitempty"`
 	// DerivedRule is the anchored allow-list pattern the gateway derived for
-	// a rule request.
+	// a rule request, or the rule the operator decided on for an approval or
+	// denial record.
 	DerivedRule string `json:"derived_rule,omitempty"`
+	// RuleDecision is "approved" or "denied" on an operator's decision record
+	// for a pending rule request.  It is omitted on every other record.
+	RuleDecision string `json:"rule_decision,omitempty"`
+	// ApprovedRule is the rule written to the profile when the operator
+	// changed it from the derived rule.  It is omitted when the rule written
+	// is the derived rule or on any other record.
+	ApprovedRule string `json:"approved_rule,omitempty"`
 }
 
 // Logger serialises audit entries as newline-delimited JSON to a writer
