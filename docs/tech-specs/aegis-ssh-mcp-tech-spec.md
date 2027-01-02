@@ -125,9 +125,11 @@ Every host tool answer carries the call's random 128-bit `correlation_id` in
 `structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
 to the audit record, for successful, refused and failed calls alike. A client
 on a protocol version before `2025-06-18` does not read structured content, so
-its answer text ends with one short `[request id: <32 hex>]` line. A disguised
-refusal (`stealth_mode`) carries the ID the same way a successful answer does.
-`aegis_status` writes no audit record and carries no request ID.
+its answer text ends with one short `[request id: <32 hex>]` line; a rule
+request answer ends with `[correlation id: <32 hex>]` instead, because its
+filed line already names the request's own ID with the words "request id". A
+disguised refusal (`stealth_mode`) carries the ID the same way a successful
+answer does. `aegis_status` writes no audit record and carries no request ID.
 
 A host config with `"send_request_id": true` (off by default) also offers that
 `correlation_id` to the server as the `AEGIS_REQ` environment variable, through
@@ -850,7 +852,9 @@ Key files:
 - `tool_call_answer.go`
   - attach the call's correlation ID to every host tool answer in
     `structuredContent`, plus one short text line for clients on a protocol
-    version before `2025-06-18`
+    version before `2025-06-18`: `[request id: <id>]` for command and check
+    answers and `[correlation id: <id>]` for rule request answers, whose filed
+    line already names the request's own ID
 - `tool_call_check.go`
   - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
 - `tool_call_checks.go`

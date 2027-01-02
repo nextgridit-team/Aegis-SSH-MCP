@@ -223,7 +223,9 @@ Every host tool answer carries the call's `correlation_id` in the MCP
 
 A client on a protocol version before `2025-06-18` does not read
 `structuredContent`, so its answer text also ends with one short line,
-`[request id: <id>]`. The value is the same one written to the audit record,
+`[request id: <id>]`; a rule request answer ends with `[correlation id: <id>]`
+instead, because its filed line already names the request's own ID. The value
+is the same one written to the audit record,
 so to find the record for an answer, search the audit stream for it:
 
 ```bash

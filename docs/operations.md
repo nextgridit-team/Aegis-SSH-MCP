@@ -511,7 +511,9 @@ the strict-mode decision and an rsyslog example.
 - **MCP tool answers**: every host tool answer now carries
   `structuredContent.correlation_id` with the audit record's
   `correlation_id`, and a client on a protocol version before `2025-06-18`
-  also gets a `[request id: <id>]` line at the end of the answer text. Clients
+  also gets a `[request id: <id>]` line at the end of the answer text; a rule
+  request answer gets `[correlation id: <id>]` for that line instead, because
+  its filed line already names the request's own ID. Clients
   that do not know the field ignore it, so existing callers keep working.
 - **Audit schema**: request records now carry `correlation_id`, `actor`,
   `configured_host`, `operation_class`, `decision` and `duration_ms`, and no

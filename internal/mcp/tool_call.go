@@ -82,7 +82,7 @@ func (a *AegisServer) makeHandler(alias string, mode toolMode) server.ToolHandle
 		defer call.releaseLimitTicket()
 		outcome := call.run()
 		call.record(outcome.entry)
-		attachRequestID(ctx, outcome.result, call.correlationID)
+		attachRequestID(ctx, outcome.result, call.correlationID, call.mode)
 		return outcome.result, nil
 	}
 }
