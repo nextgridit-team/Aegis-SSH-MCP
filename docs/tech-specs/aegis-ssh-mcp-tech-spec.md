@@ -302,6 +302,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- ci_config_test.go
 |-- configs
 |   `-- example-host.json
+|-- deploy
+|   `-- unraid
+|       `-- aegis-ssh-mcp.xml
 |-- docker-compose.yml
 |-- docs
 |   |-- FAQ.md
@@ -312,8 +315,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |-- readme-authoring.md
 |   |-- rules.md
 |   |-- security.md
-|   `-- tech-specs
-|       `-- aegis-ssh-mcp-tech-spec.md
+|   |-- tech-specs
+|   |   `-- aegis-ssh-mcp-tech-spec.md
+|   `-- unraid.md
 |-- go.mod
 |-- go.sum
 |-- install.sh
@@ -337,8 +341,17 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- limits_test.go
 |   |   |-- loader.go
 |   |   |-- loader_test.go
+|   |   |-- request_id_test.go
 |   |   |-- require_reason_test.go
 |   |   `-- strict_config_test.go
+|   |-- firststart
+|   |   |-- behaviour_test.go
+|   |   |-- env_test.go
+|   |   |-- file.go
+|   |   |-- first_test.go
+|   |   |-- host.go
+|   |   |-- setup.go
+|   |   `-- tls.go
 |   |-- limit
 |   |   |-- guard.go
 |   |   `-- guard_test.go
@@ -360,6 +373,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
+|   |   |-- request_id_test.go
+|   |   |-- rule_request_limits_test.go
 |   |   |-- rule_request_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
@@ -404,6 +419,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- fuzz_test.go
 |   |   |-- logs_readonly_find_test.go
 |   |   |-- network_diagnostics_arp_test.go
+|   |   |-- network_diagnostics_dig_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
 |   |   |-- pipeline_fuzz_test.go
@@ -420,7 +436,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- executor.go
 |   |   |-- executor_test.go
 |   |   |-- permissions_test.go
-|   |   `-- redaction_test.go
+|   |   |-- redaction_test.go
+|   |   |-- request_id.go
+|   |   `-- request_id_test.go
 |   |-- strictjson
 |   |   |-- duplicate.go
 |   |   `-- duplicate_test.go
@@ -458,6 +476,10 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |-- install_script_e2e.py
 |   |-- install_script_test.go
 |   |-- install_script_test.py
+|   |-- unraid-template.py
+|   |-- unraid_template.py
+|   |-- unraid_template_test.go
+|   |-- unraid_template_test.py
 |   |-- verify_image_test.go
 |   `-- verify_image_test.py
 `-- versions_test.go
