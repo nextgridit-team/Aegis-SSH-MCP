@@ -808,7 +808,9 @@ Key files:
 - `tool_call_answer.go`
   - attach the call's correlation ID to every host tool answer in
     `structuredContent`, plus one short text line for clients on a protocol
-    version before `2025-06-18`
+    version before `2025-06-18`: `[request id: <id>]` for command and check
+    answers and `[correlation id: <id>]` for rule request answers, whose filed
+    line already names the request's own ID
 - `tool_call_check.go`
   - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
 - `tool_call_checks.go`
