@@ -1,6 +1,7 @@
 package ruleadmin
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -273,19 +274,39 @@ func profileLabel(rulesDir, profilePath string) string {
 }
 
 // applyApproval writes the updated profile atomically and records the
-// approval.  When recording fails the previous profile content is restored.
+// approval.  The write happens only while the profile still holds the bytes
+// the plan was prepared from: an edit made during the confirmation prompt
+// (another approval, a manual change) refuses the approval instead of being
+// overwritten, and the request stays pending.  When recording fails the
+// previous profile content is restored.
 func applyApproval(store *rulerequest.Store, env Environment, plan approvalPlan) error {
 	mode := fileMode(plan.profilePath)
-	if err := writeProfileFile(plan.profilePath, plan.newData, mode); err != nil {
+	if err := replaceProfileIfUnchanged(plan.profilePath, plan.oldData, plan.newData, mode); err != nil {
 		return err
 	}
 	if _, err := store.Approve(plan.request.ID, env.Operator, plan.finalRule); err != nil {
-		if restoreErr := writeProfileFile(plan.profilePath, plan.oldData, mode); restoreErr != nil {
+		if restoreErr := replaceProfileIfUnchanged(plan.profilePath, plan.newData, plan.oldData, mode); restoreErr != nil {
 			return fmt.Errorf("record the approval: %w; restoring the profile also failed: %w", err, restoreErr)
 		}
 		return fmt.Errorf("record the approval: %w; the profile was restored", err)
 	}
 	return nil
+}
+
+// replaceProfileIfUnchanged writes data to path only while the file on disk
+// still holds expected.  A profile that changed after the plan was prepared
+// is refused with an error naming the command to run again, so neither an
+// approval nor its rollback overwrites another change.
+func replaceProfileIfUnchanged(path string, expected, data []byte, mode os.FileMode) error {
+	//nolint:gosec // path is the profile file inside the operator's rules directory
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read rule profile %s: %w", path, err)
+	}
+	if !bytes.Equal(current, expected) {
+		return fmt.Errorf("rule profile %s changed while the approval was being confirmed; nothing was written; run the command again", path)
+	}
+	return writeProfileFile(path, data, mode)
 }
 
 // writeProfileFile replaces path atomically with data: a temporary file in the

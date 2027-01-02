@@ -508,6 +508,52 @@ func TestApproveDynamicRequestShowsAndRecordsTargetHost(t *testing.T) {
 	}
 }
 
+func TestApprovalRefusesProfileChangedDuringConfirmation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	first := f.fileRequest(t, "alpha-host", "", "df -h", "^df -h$")
+	second := f.fileRequest(t, "alpha-host", "", "df -i", "^df -i$")
+
+	env := Environment{
+		ConfigsDir: f.configsDir,
+		RulesDir:   f.rulesDir,
+		StateDir:   f.stateDir,
+		Operator:   "alice",
+	}
+	store := f.store(t)
+	plan, err := prepareApproval(store, approveOptions{requestID: first.ID}, env)
+	if err != nil {
+		t.Fatalf("prepare first approval: %v", err)
+	}
+
+	// A second approval of the same profile lands while the first operator is
+	// still at the confirmation prompt.
+	if code, _, stderr := f.run(t, "", "approve", second.ID, "--yes"); code != 0 {
+		t.Fatalf("approve second: code=%d stderr=%q", code, stderr)
+	}
+
+	err = applyApproval(store, env, plan)
+	if err == nil || !strings.Contains(err.Error(), "changed while the approval was being confirmed") {
+		t.Fatalf("apply approval against the changed profile = %v, want a refusal", err)
+	}
+
+	profile := f.profileText(t)
+	if !strings.Contains(profile, "^df -i$") {
+		t.Fatalf("second approval's rule is missing from the profile:\n%s", profile)
+	}
+	if strings.Contains(profile, "^df -h$") {
+		t.Fatalf("refused approval wrote its rule over the profile:\n%s", profile)
+	}
+	pending := store.Pending("alpha-host")
+	if len(pending) != 1 || pending[0].ID != first.ID {
+		t.Fatalf("pending after the refused approval = %+v, want only %s", pending, first.ID)
+	}
+	decisions, err := store.PendingDecisions()
+	if err != nil || len(decisions) != 1 || decisions[0].RequestID != second.ID {
+		t.Fatalf("decisions = %+v err=%v, want only the second approval", decisions, err)
+	}
+}
+
 func TestUsageErrorsAndUnusableStateReportExitCodes(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
