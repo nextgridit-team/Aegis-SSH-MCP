@@ -692,17 +692,20 @@ func concatTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
 	return prefixes, false
 }
 
+// maxProgramCandidates bounds the cross-product growth of the candidate prefix
+// set.  A single alternation's flat member list is not capped.
 const maxProgramCandidates = 64
 
 func combineProgramPrefixes(prefixes, extensions []string) []string {
 	out := make([]string, 0, len(prefixes)*len(extensions))
+	bounded := len(prefixes) > 1 && len(extensions) > 1
 	for _, prefix := range prefixes {
 		for _, extension := range extensions {
 			candidate := prefix + extension
 			if !containsProgramCandidate(out, candidate) {
 				out = append(out, candidate)
 			}
-			if len(out) >= maxProgramCandidates {
+			if bounded && len(out) >= maxProgramCandidates {
 				return out
 			}
 		}

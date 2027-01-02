@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -170,6 +171,58 @@ func TestLeadingProgramsReadParsedPattern(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLeadingProgramsReadWideAlternation(t *testing.T) {
+	t.Parallel()
+
+	const leaders = "abcdefghijklmnopqrstuvwxyz0123456789"
+	fillers := make([]string, 0, 64)
+	for i := 0; i < 64; i++ {
+		fillers = append(fillers, fmt.Sprintf("%c%d", leaders[i%len(leaders)], i))
+	}
+	cases := []struct {
+		name  string
+		names []string
+	}{
+		{name: "launchers last", names: append(append([]string{}, fillers...), "env", "nohup")},
+		{name: "launchers first", names: append([]string{"env", "nohup"}, fillers...)},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pattern := "^(" + strings.Join(tc.names, "|") + `)\s+\S+$`
+			got := leadingPrograms(pattern)
+			if len(got) != len(tc.names) {
+				t.Fatalf("leadingPrograms(%d members) returned %d names, want %d", len(tc.names), len(got), len(tc.names))
+			}
+			for _, want := range []string{"env", "nohup"} {
+				if !leadingProgramsName(got, want) {
+					t.Fatalf("leadingPrograms did not name %s: %v", want, got)
+				}
+			}
+
+			profileJSON := fmt.Sprintf(`{"profile_name":"p","whitelist_regex":[%q]}`, pattern)
+			profile, err := loadTestProfile(t, profileJSON)
+			if err != nil {
+				t.Fatalf("load wide alternation profile: %v", err)
+			}
+			if findings := profile.LooseRules(); !hasFinding(findings, RuleProgramLauncher) {
+				t.Fatalf("wide alternation profile did not report %s: %+v", RuleProgramLauncher, findings)
+			}
+		})
+	}
+}
+
+func leadingProgramsName(names []string, want string) bool {
+	for _, name := range names {
+		if name == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestLooseRulesCoverProgramAndClassRunSpellings(t *testing.T) {
