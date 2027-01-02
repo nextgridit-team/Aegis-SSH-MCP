@@ -1,0 +1,22 @@
+{
+  "profile_name": "kubernetes-readonly",
+  "lint_exceptions": [
+    {
+      "rule": "unrestricted-arguments",
+      "patterns": [
+        "^kubectl\\s+(version|cluster-info|api-resources|api-versions)(\\s+.*)?$",
+        "^kubectl\\s+config\\s+(current-context|get-contexts)(\\s+.*)?$",
+        "^kubectl\\s+describe\\s+(pod|deployment|service|node|namespace|daemonset|statefulset|job|cronjob|ingress|endpoint|replicaset)(\\s+.*)?$",
+        "^kubectl\\s+get\\s+(pod|pods|deployment|deployments|service|services|svc|node|nodes|namespace|namespaces|ns|daemonset|daemonsets|ds|statefulset|statefulsets|sts|job|jobs|cronjob|cronjobs|event|events|ingress|ingresses|endpoint|endpoints|replicaset|replicasets|rs)(\\s+.*)?$",
+        "^kubectl\\s+logs\\s+\\S+(\\s+.*)?$",
+        "^kubectl\\s+top\\s+(pod|pods|node|nodes)(\\s+.*)?$"
+      ],
+      "reason": "The whitelist allows only read verbs (get, describe, logs, top, version, cluster-info, api-resources, api-versions and config current-context or get-contexts); the tail carries resource names and output options, and blacklist_regex refuses write verbs and manifest selection."
+    },
+    {
+      "rule": "program-launcher",
+      "pattern": "^kubectl$",
+      "reason": "whitelist_regex allows only read verbs for kubectl and blacklist_regex refuses apply, create, delete, edit, exec, port-forward and other write verbs."
+    }
+  ]
+}

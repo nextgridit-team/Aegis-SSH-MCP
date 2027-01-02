@@ -1,0 +1,36 @@
+{
+  "profile_name": "package-readonly",
+  "lint_exceptions": [
+    {
+      "rule": "unrestricted-arguments",
+      "patterns": [
+        "^apk\\s+(info|policy)(\\s+.*)?$",
+        "^apt-cache\\s+(policy|show|search|madison)(\\s+.*)?$",
+        "^dnf\\s+(list\\s+installed|info\\s+\\S+|repolist)(\\s+.*)?$",
+        "^rpm\\s+-qa(\\s+.*)?$",
+        "^yum\\s+(list\\s+installed|info\\s+\\S+|repolist)(\\s+.*)?$",
+        "^zypper\\s+(search|info|repos)(\\s+.*)?$"
+      ],
+      "reason": "These package queries only read package metadata and print it; an option changes the fields or repository shown and none of them installs, removes or changes packages."
+    },
+    {
+      "rule": "file-writer",
+      "patterns": [
+        "^apk$",
+        "^apt$",
+        "^dnf$",
+        "^dpkg$",
+        "^pacman$",
+        "^rpm$",
+        "^yum$",
+        "^zypper$"
+      ],
+      "reason": "whitelist_regex allows only read-only query subcommands; install, remove, update and other write verbs are refused by whitelist_regex and blacklist_regex (arguments_blacklist_regex in package-readonly)."
+    },
+    {
+      "rule": "unrestricted-arguments",
+      "pattern": "^dpkg\\s+(-l|--list)(\\s+\\S+)*$",
+      "reason": "dpkg -l only reads and prints the installed-package list; the optional trailing operands are package-name patterns that filter which packages are listed, and this form does not write files or start other programs."
+    }
+  ]
+}
