@@ -1,0 +1,21 @@
+{
+  "profile_name": "network-diagnostics",
+  "lint_exceptions": [
+    {
+      "rule": "unrestricted-arguments",
+      "patterns": [
+        "^host\\s+\\S+(\\s+.*)?$",
+        "^nslookup(\\s+.*)?$",
+        "^ping6?(\\s+.*)?$",
+        "^tracepath(\\s+.*)?$",
+        "^traceroute(\\s+.*)?$"
+      ],
+      "reason": "These network diagnostics only send probes and print the answer; options change the target, count, packet size or output format and none of them writes files or starts other programs."
+    },
+    {
+      "rule": "unrestricted-arguments",
+      "pattern": "^netstat(\\s+.*)?$",
+      "reason": "netstat only reads and prints socket and routing tables; options change which tables or address families are shown and netstat cannot write files or start other programs."
+    }
+  ]
+}
