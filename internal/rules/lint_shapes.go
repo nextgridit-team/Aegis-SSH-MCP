@@ -2,7 +2,9 @@ package rules
 
 import (
 	"regexp"
+	"regexp/syntax"
 	"strings"
+	"unicode"
 )
 
 // argumentProbeRunes are ordinary argument characters.  A positive character
@@ -326,7 +328,7 @@ func splitTokenRun(s string) ([]string, bool) {
 			if i+1 >= len(s) {
 				return nil, false
 			}
-			i += 2
+			i = consumedEscapeEnd(s, i)
 		case '[':
 			end := skipClass(s, i)
 			if end >= len(s) || s[end] != ']' {
@@ -342,6 +344,45 @@ func splitTokenRun(s string) ([]string, bool) {
 		tokens = append(tokens, s[start:i])
 	}
 	return tokens, true
+}
+
+// consumedEscapeEnd returns the index after the escape atom that starts at
+// the backslash at i, reading hex and octal escapes as a single atom.
+func consumedEscapeEnd(s string, i int) int {
+	j := i + 2
+	if i+1 >= len(s) {
+		return len(s)
+	}
+	switch s[i+1] {
+	case 'x':
+		return consumedHexEscapeEnd(s, j)
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		for n := 0; n < 2 && j < len(s) && isOctalDigit(s[j]); n++ {
+			j++
+		}
+	}
+	return j
+}
+
+func consumedHexEscapeEnd(s string, j int) int {
+	if j < len(s) && s[j] == '{' {
+		if closeOffset := strings.IndexByte(s[j:], '}'); closeOffset > 0 {
+			return j + closeOffset + 1
+		}
+		return len(s)
+	}
+	for n := 0; n < 2 && j < len(s) && isHexDigit(s[j]); n++ {
+		j++
+	}
+	return j
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func isOctalDigit(b byte) bool {
+	return b >= '0' && b <= '7'
 }
 
 func consumeQuantifier(s string, i int) int {
@@ -386,7 +427,19 @@ func stripQuantifier(token string) string {
 
 func isWhitespaceToken(token string) bool {
 	base := stripQuantifier(token)
-	return base == `\s` || base == " "
+	re, err := regexp.Compile("^" + base + "$")
+	if err != nil {
+		return false
+	}
+	if !re.MatchString(" ") && !re.MatchString("\t") {
+		return false
+	}
+	for _, r := range argumentProbeRunes {
+		if re.MatchString(string(r)) {
+			return false
+		}
+	}
+	return true
 }
 
 func isOperandToken(token string) bool {
@@ -409,98 +462,463 @@ func isOperandToken(token string) bool {
 }
 
 // leadingPrograms returns the program names a pattern's leading program
-// token names.  An absolute path contributes its final segment, and a
-// parenthesised alternation contributes the final segment of every
-// alternative.
+// token names.  The pattern is parsed, so escapes, character classes, groups,
+// inline flags and letter case are read as the name they spell.  An absolute
+// path contributes its final segment.
 func leadingPrograms(raw string) []string {
-	value := strings.TrimSpace(raw)
-	value = inlineFlagPrefix.ReplaceAllString(value, "")
-	value = strings.TrimPrefix(value, "^")
-	end := 0
-	for end < len(value) && isProgramPathByte(value[end]) {
-		end++
-	}
-	token := value[:end]
-	if end < len(value) && value[end] == '(' {
-		if names, ok := alternationProgramNames(value[end:]); ok {
-			return names
-		}
-	}
-	name := programNameFromToken(token)
-	if name == "" {
+	parsed, err := syntax.Parse(strings.TrimSpace(raw), syntax.Perl)
+	if err != nil {
 		return nil
 	}
-	return []string{name}
+	prefixes := []string{""}
+	for _, element := range programElements(parsed) {
+		switch {
+		case isBeginAnchor(element.Op):
+			continue
+		case isEndAnchor(element.Op):
+			return reducedProgramNames(prefixes)
+		case whitespaceOnlyExpression(element):
+			if !programStarted(prefixes) {
+				continue
+			}
+			return reducedProgramNames(prefixes)
+		}
+		extensions, stop := programTokenExtensions(element)
+		if len(extensions) == 0 {
+			return reducedProgramNames(prefixes)
+		}
+		prefixes = combineProgramPrefixes(prefixes, extensions)
+		if stop {
+			return reducedProgramNames(prefixes)
+		}
+	}
+	return reducedProgramNames(prefixes)
 }
 
-func isProgramPathByte(b byte) bool {
-	return b == '/' || isProgramNameByte(b)
+// programElements returns the top-level elements of a parsed pattern.
+func programElements(parsed *syntax.Regexp) []*syntax.Regexp {
+	if parsed.Op == syntax.OpConcat {
+		return parsed.Sub
+	}
+	return []*syntax.Regexp{parsed}
 }
 
-func alternationProgramNames(value string) ([]string, bool) {
-	end := matchingParen(value, 0)
-	if end < 0 {
-		return nil, false
+func isBeginAnchor(op syntax.Op) bool {
+	switch op {
+	case syntax.OpBeginText, syntax.OpBeginLine, syntax.OpWordBoundary,
+		syntax.OpNoWordBoundary, syntax.OpEmptyMatch:
+		return true
+	default:
+		return false
 	}
-	inner := value[1:end]
-	inner = strings.TrimPrefix(inner, "?:")
-	alternatives, ok := splitAlternatives(inner)
-	if !ok || len(alternatives) == 0 {
-		return nil, false
+}
+
+func isEndAnchor(op syntax.Op) bool {
+	return op == syntax.OpEndText || op == syntax.OpEndLine
+}
+
+func programStarted(prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if prefix != "" {
+			return true
+		}
 	}
-	names := make([]string, 0, len(alternatives))
-	for _, alternative := range alternatives {
-		name := programNameFromToken(strings.TrimSpace(alternative))
-		if name == "" {
+	return false
+}
+
+// programTokenExtensions returns the path-text additions node can make to a
+// program token, and whether the token cannot continue after it.
+func programTokenExtensions(node *syntax.Regexp) ([]string, bool) {
+	switch node.Op {
+	case syntax.OpCapture:
+		if len(node.Sub) != 1 {
 			return nil, false
 		}
-		names = append(names, name)
-	}
-	return names, true
-}
-
-func splitAlternatives(inner string) ([]string, bool) {
-	var out []string
-	start := 0
-	depth := 0
-	for i := 0; i < len(inner); i++ {
-		switch inner[i] {
-		case '\\':
-			i++
-		case '[':
-			i = skipClass(inner, i)
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return nil, false
-			}
-		case '|':
-			if depth == 0 {
-				out = append(out, inner[start:i])
-				start = i + 1
-			}
-		}
-	}
-	if depth != 0 {
+		return programTokenExtensions(node.Sub[0])
+	case syntax.OpLiteral:
+		return literalTokenExtensions(node)
+	case syntax.OpCharClass:
+		return classTokenExtensions(node)
+	case syntax.OpAlternate:
+		return alternateTokenExtensions(node.Sub)
+	case syntax.OpQuest:
+		return optionalTokenExtensions(node.Sub)
+	case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
+		return repeatedTokenExtensions(node.Sub)
+	case syntax.OpConcat:
+		return concatTokenExtensions(node.Sub)
+	default:
 		return nil, false
 	}
-	out = append(out, inner[start:])
-	return out, true
 }
 
-func programNameFromToken(token string) string {
-	if token == "" {
-		return ""
+// isProgramPathRune reports whether r can be part of a program token written
+// as an absolute path.
+func isProgramPathRune(r rune) bool {
+	return r == '/' || isProgramNameRune(r)
+}
+
+func literalTokenExtensions(node *syntax.Regexp) ([]string, bool) {
+	runes := node.Rune
+	if node.Flags&syntax.FoldCase != 0 {
+		runes = []rune(strings.ToLower(string(runes)))
 	}
-	for i := 0; i < len(token); i++ {
-		if !isProgramPathByte(token[i]) {
-			return ""
+	end := 0
+	for end < len(runes) && isProgramPathRune(runes[end]) {
+		end++
+	}
+	if end == 0 {
+		return nil, false
+	}
+	return []string{string(runes[:end])}, end < len(runes)
+}
+
+func classTokenExtensions(node *syntax.Regexp) ([]string, bool) {
+	letter, ok := singleClassRune(node.Rune)
+	if !ok {
+		return nil, false
+	}
+	return []string{string(letter)}, false
+}
+
+// singleClassRune returns the one program-name rune a character class can
+// match, folding the two letter cases together.
+func singleClassRune(ranges []rune) (rune, bool) {
+	var seen rune
+	for i := 0; i+1 < len(ranges); i += 2 {
+		lo, hi := ranges[i], ranges[i+1]
+		if hi-lo > 1 {
+			return 0, false
+		}
+		for r := lo; r <= hi; r++ {
+			letter, ok := foldProgramRune(r)
+			if !ok {
+				return 0, false
+			}
+			if seen != 0 && seen != letter {
+				return 0, false
+			}
+			seen = letter
 		}
 	}
-	if slash := strings.LastIndexByte(token, '/'); slash >= 0 {
-		return token[slash+1:]
+	if seen == 0 {
+		return 0, false
 	}
-	return token
+	return seen, true
+}
+
+func foldProgramRune(r rune) (rune, bool) {
+	if r >= 'A' && r <= 'Z' {
+		r += 'a' - 'A'
+	}
+	if !isProgramPathRune(r) {
+		return 0, false
+	}
+	return r, true
+}
+
+// alternateTokenExtensions returns the path-text additions of the alternation
+// members that can start a program token.  A member that cannot is skipped so
+// the members that can are still read.
+func alternateTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
+	var extensions []string
+	stop := false
+	for _, sub := range subs {
+		ext, subStop := programTokenExtensions(sub)
+		if len(ext) == 0 {
+			continue
+		}
+		extensions = append(extensions, ext...)
+		stop = stop || subStop
+	}
+	if len(extensions) == 0 {
+		return nil, false
+	}
+	return extensions, stop
+}
+
+func optionalTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
+	if len(subs) != 1 {
+		return nil, false
+	}
+	extensions, stop := programTokenExtensions(subs[0])
+	if len(extensions) == 0 {
+		return []string{""}, true
+	}
+	return append([]string{""}, extensions...), stop
+}
+
+func repeatedTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
+	if len(subs) != 1 {
+		return nil, false
+	}
+	extensions, stop := programTokenExtensions(subs[0])
+	out := make([]string, 0, len(extensions))
+	for _, extension := range extensions {
+		if extension != "" {
+			out = append(out, extension)
+		}
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, stop
+}
+
+func concatTokenExtensions(subs []*syntax.Regexp) ([]string, bool) {
+	prefixes := []string{""}
+	for _, sub := range subs {
+		if isBeginAnchor(sub.Op) || isEndAnchor(sub.Op) {
+			continue
+		}
+		if whitespaceOnlyExpression(sub) {
+			if !programStarted(prefixes) {
+				return nil, false
+			}
+			return prefixes, true
+		}
+		extensions, stop := programTokenExtensions(sub)
+		if len(extensions) == 0 {
+			if programStarted(prefixes) {
+				return prefixes, true
+			}
+			return nil, false
+		}
+		prefixes = combineProgramPrefixes(prefixes, extensions)
+		if stop {
+			return prefixes, true
+		}
+	}
+	return prefixes, false
+}
+
+// maxProgramCandidates bounds the cross-product growth of the candidate prefix
+// set.  A single alternation's flat member list is not capped.
+const maxProgramCandidates = 64
+
+func combineProgramPrefixes(prefixes, extensions []string) []string {
+	out := make([]string, 0, len(prefixes)*len(extensions))
+	bounded := len(prefixes) > 1 && len(extensions) > 1
+	for _, prefix := range prefixes {
+		for _, extension := range extensions {
+			candidate := prefix + extension
+			if !containsProgramCandidate(out, candidate) {
+				out = append(out, candidate)
+			}
+			if bounded && len(out) >= maxProgramCandidates {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func containsProgramCandidate(candidates []string, candidate string) bool {
+	for _, existing := range candidates {
+		if existing == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func reducedProgramNames(prefixes []string) []string {
+	var names []string
+	seen := make(map[string]bool, len(prefixes))
+	for _, prefix := range prefixes {
+		name := programNameFromPath(prefix)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+// programNameFromPath returns the lower-case final path segment of a program
+// token.
+func programNameFromPath(token string) string {
+	if slash := strings.LastIndexByte(token, '/'); slash >= 0 {
+		token = token[slash+1:]
+	}
+	return strings.ToLower(token)
+}
+
+func whitespaceOnlyExpression(node *syntax.Regexp) bool {
+	switch node.Op {
+	case syntax.OpLiteral:
+		return allWhitespaceRunes(node.Rune)
+	case syntax.OpCharClass:
+		return whitespaceRuneRanges(node.Rune)
+	case syntax.OpConcat, syntax.OpAlternate:
+		return allWhitespaceExpressions(node.Sub)
+	default:
+		return len(node.Sub) == 1 && whitespaceOnlyExpression(node.Sub[0])
+	}
+}
+
+func allWhitespaceRunes(runes []rune) bool {
+	if len(runes) == 0 {
+		return false
+	}
+	for _, r := range runes {
+		if !unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func whitespaceRuneRanges(ranges []rune) bool {
+	if len(ranges) == 0 {
+		return false
+	}
+	for i := 0; i+1 < len(ranges); i += 2 {
+		if ranges[i+1]-ranges[i] > 64 || !rangeIsWhitespace(ranges[i], ranges[i+1]) {
+			return false
+		}
+	}
+	return true
+}
+
+func rangeIsWhitespace(lo, hi rune) bool {
+	for r := lo; r <= hi; r++ {
+		if !unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func allWhitespaceExpressions(subs []*syntax.Regexp) bool {
+	if len(subs) == 0 {
+		return false
+	}
+	for _, sub := range subs {
+		if !whitespaceOnlyExpression(sub) {
+			return false
+		}
+	}
+	return true
+}
+
+// classRunScan holds the context of a scan for an open character-class run.
+type classRunScan struct {
+	repeated bool
+	quoted   bool
+}
+
+// openClassRun reports whether the pattern body holds a broad character class
+// outside a quoted literal span, repeated without a bound either by its own
+// quantifier or by an enclosing group.
+func openClassRun(body string) bool {
+	return (classRunScan{}).scan(body)
+}
+
+func (s classRunScan) scan(body string) bool {
+	for i := 0; i < len(body); {
+		next, found := s.step(body, i)
+		if found {
+			return true
+		}
+		i = next
+	}
+	return false
+}
+
+func (s classRunScan) step(body string, i int) (int, bool) {
+	switch body[i] {
+	case '\\':
+		return i + 2, false
+	case '\'', '"':
+		return s.quoteStep(body, i)
+	case '[':
+		return s.classStep(body, i)
+	case '(':
+		return s.groupStep(body, i)
+	default:
+		return i + 1, false
+	}
+}
+
+func (s classRunScan) quoteStep(body string, i int) (int, bool) {
+	end := closingQuoteIndex(body, i)
+	if end < 0 {
+		return i + 1, false
+	}
+	inner := s
+	inner.quoted = true
+	return end + 1, inner.scan(body[i+1 : end])
+}
+
+func closingQuoteIndex(body string, i int) int {
+	quote := body[i]
+	for j := i + 1; j < len(body); j++ {
+		switch body[j] {
+		case '\\':
+			j++
+		case '[':
+			j = skipClass(body, j)
+		case quote:
+			return j
+		}
+	}
+	return -1
+}
+
+func (s classRunScan) classStep(body string, i int) (int, bool) {
+	end := skipClass(body, i)
+	if end >= len(body) || body[end] != ']' {
+		return len(body), false
+	}
+	class := body[i : end+1]
+	repeated := s.repeated || unboundedQuantifierFollows(body[end+1:])
+	if !s.quoted && repeated && classCanSplitWords(class) {
+		return end + 1, true
+	}
+	return end + 1, false
+}
+
+func (s classRunScan) groupStep(body string, i int) (int, bool) {
+	end := matchingParen(body, i)
+	if end < 0 {
+		return i + 1, false
+	}
+	inner := s
+	inner.repeated = s.repeated || unboundedQuantifierFollows(body[end+1:])
+	return end + 1, inner.scan(body[i+1 : end])
+}
+
+func unboundedQuantifierFollows(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	if rest[0] == '*' || rest[0] == '+' {
+		return true
+	}
+	if rest[0] != '{' {
+		return false
+	}
+	_, ok := braceQuantifierEnd(rest, 0)
+	return ok
+}
+
+// classCanSplitWords reports whether a character class can stand in for
+// argument words: it accepts whitespace and at least one ordinary argument
+// character.
+func classCanSplitWords(class string) bool {
+	re, err := regexp.Compile("^" + class + "$")
+	if err != nil {
+		return false
+	}
+	if !re.MatchString(" ") && !re.MatchString("\t") {
+		return false
+	}
+	for _, r := range argumentProbeRunes {
+		if re.MatchString(string(r)) {
+			return true
+		}
+	}
+	return false
 }
