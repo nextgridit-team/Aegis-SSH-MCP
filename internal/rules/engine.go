@@ -32,6 +32,11 @@ type Profile struct {
 	// intends to allow every command that does not match a blacklist pattern.
 	AllowAllCommands bool `json:"allow_all_commands"`
 
+	// LintExceptions records accepted loose-rule findings with the reason for
+	// each.  Each exception names a loose-rule identifier and a pattern that
+	// exists in this profile.
+	LintExceptions []LintException `json:"lint_exceptions,omitempty"`
+
 	compiledWhitelist           []*regexp.Regexp
 	compiledBlacklist           []*regexp.Regexp
 	compiledExecutableWhitelist []*regexp.Regexp
@@ -49,6 +54,12 @@ type ValidationResult struct {
 	// failed.  A caller that records the executable in a log may record the
 	// name only when this is true or Passed is true.
 	ExecutableWhitelisted bool
+	// AllowListMiss reports whether the refusal comes solely from the
+	// command matching no allow-list entry.  A command refused by a blacklist
+	// pattern, the parent-directory operand check, a pipeline filter rule or
+	// an unknown profile leaves this false.  A rule request may be filed only
+	// when this is true.
+	AllowListMiss bool
 }
 
 type commandView struct {
@@ -125,42 +136,17 @@ func loadProfile(path string) (*Profile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-
-	p, err := decodeProfile(data)
+	p, err := parseProfileData(data, path)
 	if err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
-	}
-	if strings.TrimSpace(p.ProfileName) == "" {
-		return nil, fmt.Errorf("rules file %s missing required field: profile_name", path)
-	}
-
-	if p.compiledWhitelist, err = compilePatterns(p.WhitelistRegex, "whitelist", path); err != nil {
 		return nil, err
 	}
-	if p.compiledBlacklist, err = compilePatterns(p.BlacklistRegex, "blacklist", path); err != nil {
-		return nil, err
+	if err := loadLintSidecar(path, p); err != nil {
+		return nil, fmt.Errorf("rules file %s: %w", path, err)
 	}
-	if p.compiledExecutableWhitelist, err = compilePatterns(p.ExecutableWhitelistRegex, "executable whitelist", path); err != nil {
-		return nil, err
+	if err := validateLintExceptions(p); err != nil {
+		return nil, fmt.Errorf("rules file %s: %w", path, err)
 	}
-	if p.compiledExecutableBlacklist, err = compilePatterns(p.ExecutableBlacklistRegex, "executable blacklist", path); err != nil {
-		return nil, err
-	}
-	if p.compiledArgumentsWhitelist, err = compilePatterns(p.ArgumentsWhitelistRegex, "arguments whitelist", path); err != nil {
-		return nil, err
-	}
-	if p.compiledArgumentsBlacklist, err = compilePatterns(p.ArgumentsBlacklistRegex, "arguments blacklist", path); err != nil {
-		return nil, err
-	}
-
-	if !p.hasWhitelist() && !p.AllowAllCommands {
-		return nil, fmt.Errorf(
-			"rules file %s defines no whitelist patterns; add whitelist_regex, executable_whitelist_regex or arguments_whitelist_regex, or set allow_all_commands to true to allow every command that no blacklist matches",
-			path,
-		)
-	}
-
-	return &p, nil
+	return p, nil
 }
 
 func decodeProfile(data []byte) (Profile, error) {
@@ -212,33 +198,7 @@ func (e *Engine) Validate(profileName string, cmd *command.Parsed) ValidationRes
 			Reason: fmt.Sprintf("unknown rule profile %q - check the rules directory", profileName),
 		}
 	}
-
-	if result := validatePathOperands(cmd); !result.Passed {
-		return result
-	}
-
-	first := commandView{
-		Executable:     cmd.Executable,
-		NormalizedArgs: cmd.NormalizedArgs,
-		Normalized:     cmd.Segments[0].Normalized,
-	}
-	firstResult := validateProfileCommand(profileName, profile, first, "")
-	if !firstResult.Passed {
-		return firstResult
-	}
-
-	for i := 1; i < len(cmd.Segments); i++ {
-		if result := validatePipelineFilterSegment(cmd.Segments[i], i+1); !result.Passed {
-			result.ExecutableWhitelisted = firstResult.ExecutableWhitelisted
-			return result
-		}
-	}
-
-	return ValidationResult{
-		Passed:                true,
-		Reason:                "OK",
-		ExecutableWhitelisted: firstResult.ExecutableWhitelisted,
-	}
+	return ValidateWithProfile(profileName, profile, cmd)
 }
 
 func validateProfileCommand(profileName string, profile *Profile, cmd commandView, scope string) ValidationResult {
@@ -284,8 +244,9 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 		}
 		if !executableWhitelisted {
 			return ValidationResult{
-				Passed: false,
-				Reason: label + " executable does not match any whitelist pattern in profile " + profileName,
+				Passed:        false,
+				Reason:        label + " executable does not match any whitelist pattern in profile " + profileName,
+				AllowListMiss: true,
 			}
 		}
 	}
@@ -303,6 +264,7 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 				Passed:                false,
 				Reason:                label + " arguments do not match any whitelist pattern in profile " + profileName,
 				ExecutableWhitelisted: executableWhitelisted,
+				AllowListMiss:         true,
 			}
 		}
 	}
@@ -320,6 +282,7 @@ func validateProfileCommand(profileName string, profile *Profile, cmd commandVie
 				Passed:                false,
 				Reason:                label + " does not match any whitelist pattern in profile " + profileName,
 				ExecutableWhitelisted: executableWhitelisted,
+				AllowListMiss:         true,
 			}
 		}
 	}

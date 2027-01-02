@@ -28,6 +28,7 @@ The server exposes:
 
 - one host tool per config file: `aegis_ssh_<alias>`
 - one check tool per config file: `aegis_check_<alias>`, which answers whether a command would be allowed on that host without opening an SSH connection, resolving a name or running anything
+- one rule request tool per config file: `aegis_request_<alias>`, which files a pending rule request for a command refused because it matches no allow-list entry; a host with `stealth_mode` enabled does not get this tool
 - one status tool: `aegis_status`
 
 Config files can be fixed host configs or dynamic profile configs. Dynamic
@@ -41,6 +42,7 @@ Tool metadata is explicit and pinned by tests:
 - every tool carries annotations
 - `aegis_status` is marked read-only: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - check tools are marked read-only too: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
+- rule request tools are marked `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`
 - host command tools state their remote risk: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: true`
 - `tools/list` sends each input schema with `required` present, empty for `aegis_status`
 
@@ -54,9 +56,9 @@ affects validation and is never sent to the SSH host. A config reload rebuilds
 the tool definition, so a changed `require_reason` value shows in `tools/list`.
 The check tool takes the same arguments and applies the same reason rule.
 
-The check tool and the command tool share one ordered check chain, so the
-parser, the rule profile, the command limits and the caller authorization are
-the same code in both.
+The check tool, the rule request tool and the command tool share one ordered
+check chain, so the parser, the rule profile, the command limits and the
+caller authorization are the same code in all three.
 A check answers `AEGIS ALLOWED - ...` or the same `AEGIS BLOCKED - <reason>`
 refusal a real call gives, never listing the profile's patterns. It never opens
 an SSH connection, resolves a name or runs a command; a dynamic profile also
@@ -67,6 +69,66 @@ with `decision` `PASS` when the command would be allowed or `FAIL` when it
 would be refused. An allowed check is not a permit: the command tool checks the
 command again in full before it runs.
 
+The rule request tool shares the same check chain and runs no SSH connection,
+resolves no name and executes nothing. Only a refusal that comes solely from
+matching no allow-list entry files a request: the rule engine marks such a
+result with `AllowListMiss`; a blacklist match, the parent-directory operand
+check, a pipeline filter refusal, an unknown profile, a piped command or a
+command that did not parse or is already allowed files nothing and gets a
+refusal answer. A piped command is refused with
+`AEGIS BLOCKED - piped commands cannot be requested; request the first command by itself`,
+because a full-command whitelist matches only the first pipeline segment while
+the derived rule is one anchored pattern, so approving a rule for a piped
+command would admit more than the requested command; the first command by
+itself can still be requested. A dynamic profile also requires the
+caller-named target host to have a pinned host key: a request naming an
+unpinned target is refused with the same local map lookup the check tool uses,
+before the command is parsed, and files nothing. The gateway derives the rule
+itself with `rules.DerivedRequestRule`: the executable and literal arguments of
+the single parsed command, every regular-expression character quoted with
+`regexp.QuoteMeta`, anchored at both ends (`^...$`), so the pattern admits only
+that command. The normalized command text that is stored is bounded at 1000
+characters; a longer command is refused. The request is stored in the shared
+rule request state file `rule-requests.state` in the rule request state
+directory (`AEGIS_STATE_DIR`, default the `state` directory beside the configs
+directory; the gateway and the operator's `requests` command share it under an
+exclusive file lock whose wait is bounded at 5 seconds, so a lock held longer
+refuses the operation instead of blocking a tool call) in a bounded per-host
+pending list: at most 64 pending requests per host; the same normalized command for the same target host
+returns the existing request ID and adds no entry (a different caller-named
+target host of a dynamic profile is a separate request); over the bound the
+call is refused and nothing is stored; a removed host's pending requests and
+denials are dropped. A state file that cannot be read or parsed refuses new
+filings rather than starting empty, and the gateway keeps requests in memory
+only with a startup warning when the state directory itself cannot be written.
+A denied command shape cannot be filed again for the same host for 24 hours. A
+rule request call counts toward the host's command limits like a
+real call: it spends the caller's `max_commands_per_minute` budget and is
+subject to `max_concurrent_commands`, holding a running place only while the
+request call runs. The answer names only the request ID
+(`AEGIS REQUEST FILED - request id: <id>`), never a pattern, neighbour or
+anything about the deciding person. A host with `stealth_mode` enabled does not
+get the tool and a direct call is refused without inspecting the command. A
+filed request writes an audit record with `rule_request: true`, `request_id`,
+`requested_command`, `derived_rule` and, for a dynamic profile, `target_host`
+with the caller-named target host whether or not `log_commands` is enabled
+(redacted with the host's patterns when redaction is on), and is always
+written in full. Approval authority stays with the gateway operator, who
+decides pending requests with the gateway's own
+`aegis-ssh-mcp requests list|approve|deny` command: approve checks the derived
+or edited anchored rule with the same strict rule loader and the whole rules
+directory, shows what the rule allows and its nearest refusals, and writes the
+rule into the host's profile's `whitelist_regex` array for the existing reload
+to apply; deny removes the request and records the 24-hour denial cooldown.
+Approval and denial queue an audit record in the state file that the gateway
+writes (at start, on the state-file change and on stop) with `actor`
+`operator:<name>`, `operation_class` `rule_request_approval` or
+`rule_request_denial`, `decision` `PASS` or `FAIL`, `rule_decision`,
+`approved_rule` when the rule was edited, and the request's `request_id`,
+`requested_command` and `derived_rule`. The flow adds no notification channel
+and no network surface, and profile evolution under human supervision is part
+of the product's scope.
+
 Refused calls, including refused checks, are recorded individually up to a
 small budget per caller actor and configured host alias in each one-minute
 window (10 records). Further refused calls for that pair in the window are
@@ -76,16 +138,18 @@ when the count held back reaches 1, 2, 4, 8 and so on, with `decision` `FAIL`,
 individual record`, `repeated` holding the counted refused calls, `check: true`
 for counted refused checks, and no `correlation_id`. A window end or server
 stop writes the count still held back as one summary record. Records for
-`PASS`, `ERROR`, `CANCELLED` and gateway lifecycle events are written in full
-as before.
+`PASS`, `ERROR`, `CANCELLED`, filed rule requests (identified by `request_id`)
+and gateway lifecycle events are written in full as before.
 
 Every host tool answer carries the call's random 128-bit `correlation_id` in
 `structuredContent` (`{"correlation_id": "<32 hex>"}`), the same value written
 to the audit record, for successful, refused and failed calls alike. A client
 on a protocol version before `2025-06-18` does not read structured content, so
-its answer text ends with one short `[request id: <32 hex>]` line. A disguised
-refusal (`stealth_mode`) carries the ID the same way a successful answer does.
-`aegis_status` writes no audit record and carries no request ID.
+its answer text ends with one short `[request id: <32 hex>]` line; a rule
+request answer ends with `[correlation id: <32 hex>]` instead, because its
+filed line already names the request's own ID with the words "request id". A
+disguised refusal (`stealth_mode`) carries the ID the same way a successful
+answer does. `aegis_status` writes no audit record and carries no request ID.
 
 A host config with `"send_request_id": true` (off by default) also offers that
 `correlation_id` to the server as the `AEGIS_REQ` environment variable, through
@@ -263,19 +327,25 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- certs
 |   `-- .gitkeep
 |-- ci_config_test.go
+|-- cli.go
 |-- configs
 |   `-- example-host.json
+|-- deploy
+|   `-- unraid
+|       `-- aegis-ssh-mcp.xml
 |-- docker-compose.yml
 |-- docs
 |   |-- FAQ.md
 |   |-- audit-forwarding.md
+|   |-- auditd.md
 |   |-- config.md
 |   |-- operations.md
 |   |-- readme-authoring.md
 |   |-- rules.md
 |   |-- security.md
-|   `-- tech-specs
-|       `-- aegis-ssh-mcp-tech-spec.md
+|   |-- tech-specs
+|   |   `-- aegis-ssh-mcp-tech-spec.md
+|   `-- unraid.md
 |-- go.mod
 |-- go.sum
 |-- install.sh
@@ -289,10 +359,21 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- invisible.go
 |   |   |-- logger.go
 |   |   |-- logger_test.go
-|   |   `-- syslog.go
+|   |   |-- syslog.go
+|   |-- check
+|   |   |-- check.go
+|   |   |-- check_test.go
+|   |   |-- cli.go
+|   |   |-- cli_test.go
+|   |   |-- fixture_test.go
+|   |   |-- hosts.go
+|   |   |-- profiles.go
+|   |   `-- report.go
 |   |-- command
 |   |   |-- command.go
 |   |   |-- command_test.go
+|   |   |-- format.go
+|   |   |-- format_test.go
 |   |   |-- fuzz_test.go
 |   |   `-- shellwords_test.go
 |   |-- config
@@ -301,8 +382,17 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- limits_test.go
 |   |   |-- loader.go
 |   |   |-- loader_test.go
+|   |   |-- request_id_test.go
 |   |   |-- require_reason_test.go
 |   |   `-- strict_config_test.go
+|   |-- firststart
+|   |   |-- behaviour_test.go
+|   |   |-- env_test.go
+|   |   |-- file.go
+|   |   |-- first_test.go
+|   |   |-- host.go
+|   |   |-- setup.go
+|   |   `-- tls.go
 |   |-- limit
 |   |   |-- guard.go
 |   |   `-- guard_test.go
@@ -322,11 +412,18 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- limits_test.go
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
+|   |   |-- loose_rules_startup.go
+|   |   |-- loose_rules_startup_test.go
 |   |   |-- operation_class_test.go
 |   |   |-- origin.go
 |   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
+|   |   |-- request_id_test.go
+|   |   |-- rule_request_decision.go
+|   |   |-- rule_request_decision_test.go
+|   |   |-- rule_request_limits_test.go
+|   |   |-- rule_request_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
 |   |   |-- sse.go
@@ -349,13 +446,29 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- tool_call_execute.go
 |   |   |-- tool_call_handler_test.go
 |   |   |-- tool_call_limits.go
+|   |   |-- tool_call_request.go
 |   |   |-- tool_registry.go
 |   |   |-- tool_registry_test.go
 |   |   `-- transport_lifecycle_test.go
 |   |-- redact
 |   |   |-- redact.go
 |   |   `-- redact_test.go
+|   |-- ruleadmin
+|   |   |-- approve.go
+|   |   |-- cli.go
+|   |   |-- deny.go
+|   |   |-- display.go
+|   |   |-- list.go
+|   |   |-- preview.go
+|   |   `-- ruleadmin_test.go
+|   |-- rulerequest
+|   |   |-- decisions.go
+|   |   |-- state_test.go
+|   |   |-- stateio.go
+|   |   |-- store.go
+|   |   `-- store_test.go
 |   |-- rules
+|   |   |-- bundled_profile_compat_test.go
 |   |   |-- bundled_profiles_test.go
 |   |   |-- docker_profile_test.go
 |   |   |-- docker_readonly_profile_test.go
@@ -364,21 +477,37 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- firewall_profiles_test.go
 |   |   |-- fuzz_seeds_test.go
 |   |   |-- fuzz_test.go
+|   |   |-- inspect.go
+|   |   |-- lint.go
+|   |   |-- lint_sidecar.go
+|   |   |-- lint_sidecar_test.go
+|   |   |-- lint_test.go
 |   |   |-- logs_readonly_find_test.go
+|   |   |-- network_diagnostics_arp_test.go
+|   |   |-- network_diagnostics_dig_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
 |   |   |-- pipeline_fuzz_test.go
 |   |   |-- pipeline_oracle_test.go
+|   |   |-- profile_edit.go
+|   |   |-- profile_edit_test.go
 |   |   |-- profile_operand_bounds_test.go
 |   |   |-- profile_strict_test.go
 |   |   |-- rejection_reason_test.go
+|   |   |-- requestrule.go
+|   |   |-- requestrule_test.go
 |   |   |-- service_profile_bounds_test.go
+|   |   |-- ss_profiles_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
 |   |   |-- executor.go
 |   |   |-- executor_test.go
 |   |   |-- permissions_test.go
-|   |   `-- redaction_test.go
+|   |   |-- probe.go
+|   |   |-- probe_test.go
+|   |   |-- redaction_test.go
+|   |   |-- request_id.go
+|   |   `-- request_id_test.go
 |   |-- strictjson
 |   |   |-- duplicate.go
 |   |   `-- duplicate_test.go
@@ -388,33 +517,56 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- keys
 |   `-- .gitkeep
 |-- main.go
+|-- main_requests.go
+|-- main_requests_test.go
 |-- main_test.go
 |-- rules
 |   |-- debian-ops.json
+|   |-- debian-ops.lint-exceptions
 |   |-- debian-readonly.json
+|   |-- debian-readonly.lint-exceptions
 |   |-- docker-ops.json
+|   |-- docker-ops.lint-exceptions
 |   |-- docker-readonly.json
+|   |-- docker-readonly.lint-exceptions
 |   |-- kubernetes-readonly.json
+|   |-- kubernetes-readonly.lint-exceptions
 |   |-- linux-firewall-readonly.json
 |   |-- logs-readonly.json
+|   |-- logs-readonly.lint-exceptions
 |   |-- network-diagnostics.json
+|   |-- network-diagnostics.lint-exceptions
 |   |-- opnsense-readonly.json
 |   |-- package-readonly.json
+|   |-- package-readonly.lint-exceptions
 |   |-- panos-readonly.json
 |   |-- proxmox-ops.json
+|   |-- proxmox-ops.lint-exceptions
 |   |-- proxmox-readonly.json
+|   |-- proxmox-readonly.lint-exceptions
 |   |-- readonly-safe.json
+|   |-- readonly-safe.lint-exceptions
 |   |-- rhel-ops.json
+|   |-- rhel-ops.lint-exceptions
 |   |-- rhel-readonly.json
+|   |-- rhel-readonly.lint-exceptions
 |   |-- systemd-ops.json
+|   |-- systemd-ops.lint-exceptions
 |   |-- ubuntu-ops.json
-|   `-- ubuntu-readonly.json
+|   |-- ubuntu-ops.lint-exceptions
+|   |-- ubuntu-readonly.json
+|   `-- ubuntu-readonly.lint-exceptions
 |-- scripts
 |   `-- verify-image.sh
+|-- tech_spec_layout_test.go
 |-- tests
 |   |-- install_script_e2e.py
 |   |-- install_script_test.go
 |   |-- install_script_test.py
+|   |-- unraid-template.py
+|   |-- unraid_template.py
+|   |-- unraid_template_test.go
+|   |-- unraid_template_test.py
 |   |-- verify_image_test.go
 |   `-- verify_image_test.py
 `-- versions_test.go
@@ -423,6 +575,11 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 ## Runtime Startup
 
 `main.go` now supports transport selection through `AEGIS_TRANSPORT`.
+
+When the first argument is `check`, `main` runs the read-only check subcommand
+(see [`internal/check`](#internalcheck-and-the-check-subcommand)) and exits with
+its status instead of starting the server. Any other invocation behaves as
+before.
 
 Supported values:
 
@@ -437,8 +594,11 @@ Directory resolution behavior:
 
 - `AEGIS_CONFIGS_DIR` overrides config path
 - `AEGIS_RULES_DIR` overrides rule path
+- `AEGIS_STATE_DIR` overrides the rule request state directory; otherwise it is the `state` directory beside `AEGIS_CONFIGS_DIR`
 - otherwise local `configs/` and `rules/` are preferred from the repo root
 - final fallback is `/configs` and `/rules` for container runs
+
+`aegis-ssh-mcp requests list|approve|deny` runs the operator's rule request command with the same directory resolution and exits 0, 1 or 2 as described in [docs/operations.md](../operations.md#deciding-pending-rule-requests).
 
 ### HTTP transport environment variables
 
@@ -475,6 +635,25 @@ If no `api_keys` are configured across the host configs, HTTP transport startup
 fails intentionally.
 Missing or invalid bearer tokens return `401 Unauthorized` with a `WWW-Authenticate: Bearer ...` challenge.
 When TLS is disabled, the server logs a warning at startup.
+
+### First-start setup environment variables
+
+The optional first-start setup runs before the server loads its config and is off unless `AEGIS_SETUP` is true:
+
+- `AEGIS_SETUP`
+  - optional; default: off
+  - when `true`, creates a first host config, SSH key pair and bearer token in the configs and keys directories when the host config does not exist
+- `AEGIS_SETUP_HOST_NAME`, `AEGIS_SETUP_HOST_ADDRESS`, `AEGIS_SETUP_SSH_USER`, `AEGIS_SETUP_HOST_FINGERPRINT`
+  - required when the host config is created; there is no default host or token, and the all-zero fingerprint placeholder is refused
+- `AEGIS_SETUP_SSH_PORT` (default `22`), `AEGIS_SETUP_PROFILE` (default `readonly-safe`)
+- `AEGIS_KEYS_DIR`
+  - optional; default: the `keys` directory beside `AEGIS_CONFIGS_DIR`
+- `AEGIS_SSE_BASE_URL`
+  - with TLS enabled it must be an `https://` address and its host becomes a certificate name
+- `AEGIS_SSE_TLS_CERT_FILE`, `AEGIS_SSE_TLS_KEY_FILE`
+  - when both files are missing and TLS is enabled, a self-signed pair is generated there (certificate `0644`, key `0600`, directories `0700`)
+
+Existing files are never replaced. A missing or invalid setting stops startup with a message naming the setting. See [docs/operations.md](../operations.md#first-start-from-container-settings) for the file modes and behavior.
 
 Both MCP HTTP handlers apply the MCP SDK's DNS-rebinding protection with no
 allowed-hosts list configured. A request arriving over a loopback connection
@@ -563,9 +742,16 @@ Responsibilities:
 - require at least one whitelist layer unless a profile sets `allow_all_commands`
 - compile regex allowlists and blocklists, rejecting empty pattern entries
 - refuse any command whose operands contain a parent-directory (`..`) path segment, for every profile, before the profile rules are checked; a value written after `=` is examined as well (see [docs/rules.md](../rules.md))
-- validate the first command's executable, arguments, and legacy full-command shapes
+- validate the first command's executable, arguments, and legacy full-command shapes, marking a whitelist-only refusal with `AllowListMiss`
 - validate pipeline filter segments against the allowed filter list, options and operands
+- derive the anchored rule request pattern from a single-segment command with `DerivedRequestRule`, refusing a piped command and bounding the normalized command text
+- validate an operator-approved rule pattern (`ValidateRulePattern`: single line, anchored at both ends with an unescaped `$`, valid regex) and prepare a profile with it appended to `whitelist_regex` (`PrepareProfileWithRule`), checking the candidate profile and the whole rules directory through the same strict loader an Engine reload uses; refuse a pattern already present
+- validate a parsed command against a loaded profile with `ValidateWithProfile`, the same checks `Engine.Validate` runs
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
+- load a whole rules directory for inspection without stopping at the first invalid file, so one broken profile is reported beside the valid ones
+- require every `lint_exceptions` entry to name a known loose-rule id, a reason and a pattern present in the profile
+- load an optional `<profile>.lint-exceptions` sidecar beside a rule profile and validate its entries against the profile; the suffix is not `.json`, so an earlier release ignores it and loads the bundled profile files unchanged
+- compute loose-rule findings (unrestricted arguments, unanchored patterns, catch-all allow, open paths, program launchers, file writers, open sudo) for a loaded profile
 
 Validation order:
 
@@ -582,6 +768,30 @@ Operator note:
 - the practical authoring guide for custom rule files lives in [docs/rules.md](../rules.md)
 - bundled starter profiles now include Debian, Ubuntu, RHEL, Docker, Kubernetes, Proxmox VE, logging, and network-focused examples
 
+### `internal/rulerequest`
+
+Responsibilities:
+
+- keep the bounded pending rule request list per configured host, active denial cooldowns and decision records waiting for the audit log, in an in-memory store or in the shared state file `rule-requests.state` (`Open`) guarded by an exclusive lock file waited for at most 5 seconds (a lock still held is reported as an error and nothing is stored) and written atomically with mode 0600
+- store the caller-named target host of a dynamic profile with the request
+- assign a random 128-bit hex request ID for each new request, also used for decision records, trying at most three times
+- return the existing request for a repeated normalized command and target host without adding an entry
+- refuse a new request when a host holds 64 pending requests (`ErrPendingListFull`), the target host, command or rule text exceeds 4096 characters (`ErrTextTooLong`), or the command shape is inside a denial cooldown for that host and target (`ErrDenied`, 24 hours); store nothing on any error
+- refuse any operation on a state file that cannot be decoded strictly (unknown fields, repeated keys, unsupported version, invalid entries) so a damaged file never starts an empty state
+- record `Approve` (final rule, noting an edited rule) and `Deny` (denial with expiry) decisions, queue at most 256 (`ErrDecisionQueueFull`), and remove a host's pending requests and denials when the host is removed from the configuration while keeping undelivered decision records
+
+### `internal/ruleadmin`
+
+Responsibilities:
+
+- implement the operator's `aegis-ssh-mcp requests list|approve|deny` command (`RunCLI`), reading no network input and opening no listener
+- list pending requests with host, target host, command, derived rule and filing time, plus active denial cooldowns
+- for approval, resolve the host config and its rule profile file, validate the derived or edited rule and the updated rules directory through `internal/rules`, refuse a command already allowed by the profile, and build the confirmation preview: the requested command, neighbouring commands the rule now allows and neighbouring commands it still refuses
+- write the updated profile atomically after the operator confirms (or passes `--yes`), then record the decision; write only while the profile file still holds the content the plan was prepared from, so an edit made during the confirmation refuses the approval and records nothing, and restore the previous profile when recording fails
+- escape stored command and rule text for the terminal: every rune with no visible glyph (control and format characters, default-ignorable code points, blank fillers and a combining mark with no base character to attach to) prints as a `\uXXXX` or `\UXXXXXXXX` escape, so an invisible character cannot disguise a command or a rule
+- deny a pending request and report the cooldown expiry
+- exit 0 on success, 1 when the command did not complete, 2 on a usage error
+
 ### `internal/ssh`
 
 Responsibilities:
@@ -592,6 +802,7 @@ Responsibilities:
 - require and verify the pinned host key fingerprint before authentication
 - execute one non-interactive SSH command
 - when the host config sets `send_request_id`, offer the call's request ID to the server as `AEGIS_REQ` through the SSH session's env request before the command starts, never changing the command text, and report whether the server accepted it
+- probe a host by dialing, verifying the pinned host key and authenticating, then closing the connection without opening a session or running a command; report the port, host key (including the presented fingerprint on a mismatch) and sign-in stage separately
 - collect stdout, stderr, exit code
 - apply redaction before returning output
 
@@ -613,11 +824,21 @@ Responsibilities:
 - log command and system events
 - normalize the untrusted `agent_reason` to one bounded line with no
   invisible character; it is stored as a claim and never used to make a
-  decision
+  decision; the invisible-glyph classifier (`IsInvisibleRune`, `IsAttachingMark`) is also what the operator command escapes stored text with
 - when a host enables `log_commands`, record the redacted command text as
   `command` (normalized for parsed commands, cleaned received text otherwise)
   and the requested dynamic target host as `target_host`, one line, capped at
   2,000 characters; command output is still never stored
+- on a filed rule request record `rule_request`, the random `request_id`, the
+  normalized `requested_command` and the anchored `derived_rule`, with the
+  command and rule bounded and redacted by the host's patterns, and `target_host`
+  for a dynamic profile whether or not `log_commands` is enabled
+- on an operator rule request decision record the `actor` as
+  `operator:<name>`, `operation_class` `rule_request_approval` or
+  `rule_request_denial`, `decision` `PASS` or `FAIL`, `rule_decision`
+  `approved` or `denied`, the request's `request_id`, `requested_command`,
+  `derived_rule` and dynamic `target_host`, and `approved_rule` when an
+  approval edited the derived rule
 - on the PASS record of an executed command for a host that enables
   `send_request_id`, record `request_id_delivery` as `accepted` or `refused`
   for what the server answered to the `AEGIS_REQ` env request; omit the field
@@ -633,13 +854,43 @@ Responsibilities:
 Responsibilities:
 
 - create the MCP server
-- register host tools
+- register host tools, check tools and rule request tools (request tools only for hosts without `stealth_mode`)
 - expose `aegis_status`
 - watch config and rule directories
 - enforce one-host-per-endpoint behavior for SSE and Streamable HTTP sessions
 - refuse an ended host entry or caller key at the HTTP auth layer and in the ordered check chain, read from the live config against the server clock on every request and call, and stop a running command when an end arrives
 - start stdio or HTTPS serving (Streamable HTTP and SSE on one listener)
 - write each call's audit record and bound the refusal records one caller can add for one host
+- log one short startup line with the loose-rule warning count and the check command name; findings never stop startup
+
+### `internal/check` and the `check` subcommand
+
+`main` dispatches `aegis-ssh-mcp check [--host <alias>] [--json]` to
+`internal/check` before the server starts (root `cli.go` wires the resolved
+directories and audit logger). It is a terminal-only operator command, not an
+MCP tool, and changes no file and needs no new port. For each host config file
+it validates settings (reporting a broken config beside the valid ones),
+resolves the host name, checks the SSH port, verifies the pinned host key
+(reporting the presented fingerprint on a mismatch and rejecting it before any
+credential is sent; a new key is never accepted or saved), checks sign-in with
+the configured key or password, and checks the rule profile is found and valid.
+Each dynamic profile is checked at every host listed in `pinned_hosts`. A probe
+opens no SSH session and runs no command.
+
+Profiles in use are reported with their loose-rule findings (rule id, reason,
+tighter example) using the same rule loader as the gateway; rule files that
+fail to load are reported as invalid. Each host has its own time limit
+(`timeout_seconds`), up to four hosts are checked at the same time, and an
+unreachable or slow host does not stop the others. Exit codes: 0 fine, 1
+something to look at (failed check, invalid profile or loose rule), 2 the
+check could not run (missing directory, bad option or invalid audit-log
+setting). Text output states what is wrong and what to do; `--json` writes the
+same report as JSON. Output contains host names, addresses and rule patterns
+and never a bearer token, password, key material or key path. Each probed host
+writes one audit record with actor `aegis-system`, `operation_class`
+`host_check`, `check: true`, `configured_host` set to the host alias, decision
+`PASS` or `FAIL`, the first failed check as reason when failing, and
+`duration_ms`.
 
 Key files:
 
@@ -668,6 +919,7 @@ Key files:
   - untrusted reason extraction, normalization and host redaction
 - `log_command.go`
   - optional redacted command and target-host preparation
+  - target-host preparation for filed rule request records of dynamic profiles
   - warnings for hosts logging commands without redaction patterns
 - `server.go`
   - tool registration
@@ -675,11 +927,17 @@ Key files:
   - status tool
   - hook registration for filtered `tools/list`
 - `tool_call.go`
-  - per-call state, ordered check steps shared by the command and check tools, and the single audit record
+  - per-call state, ordered check steps shared by the command, check and request tools, and the single audit record
+- `tool_call_request.go`
+  - rule request handling: stealth refusal, allow-list-only gate, piped-command
+    and unpinned-target refusals, gateway-derived rule, pending store call,
+    request-ID-only answer and request audit fields
 - `tool_call_answer.go`
   - attach the call's correlation ID to every host tool answer in
     `structuredContent`, plus one short text line for clients on a protocol
-    version before `2025-06-18`
+    version before `2025-06-18`: `[request id: <id>]` for command and check
+    answers and `[correlation id: <id>]` for rule request answers, whose filed
+    line already names the request's own ID
 - `tool_call_check.go`
   - check-only steps (stealth host refusal, pinned target check) and the allowed check answer
 - `tool_call_checks.go`
@@ -688,14 +946,14 @@ Key files:
     before the command limits, so an ended host entry or key spends no command
     budget)
 - `tool_call_command.go`
-  - command parsing, rule validation and the validated command type
+  - command parsing, rule validation, the validated command type and the request-mode branch
 - `tool_call_execute.go`
   - execution of the validated command and its answer, carrying the call's correlation ID to the SSH layer for the optional `AEGIS_REQ` env request
 - `tool_call_limits.go`
   - per-minute and concurrent command limits per host and caller key
   - refusal text naming the limit and the wait, and release of the running place
 - `tool_annotations.go`
-  - explicit MCP risk annotations for the status, host command and check tools
+  - explicit MCP risk annotations for the status, host command, check and rule request tools
 - `sse.go`
   - HTTPS listener setup and shared HTTP timeouts
   - per-host endpoint routing for SSE and Streamable HTTP
@@ -787,12 +1045,12 @@ Notes:
 - `host_key_fingerprint` is required for `host` configs; `dynamic` configs require `pinned_hosts` and refuse any unpinned host
 - `rule_profile` must match a profile in `rules/`
 - `require_reason` defaults to true; a missing or empty `reason` argument is refused before any connection, and `false` makes the argument optional for fixed-call clients
-- `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload
+- `log_commands` defaults to false; setting it true adds the redacted `command` field (and `target_host` for a dynamic profile) to that host's audit records, warns at start and after reload when redaction patterns are off or empty, and takes effect on reload; a filed rule request record from a dynamic profile always carries `target_host` whether or not the setting is on
 - `send_request_id` defaults to false; setting it true offers the call's `correlation_id` to the server as the `AEGIS_REQ` environment variable through the SSH env request before the command starts, never changing the command text; the server must allow it with `AcceptEnv AEGIS_REQ`, the request is bounded by `timeout_seconds` and caller cancellation, and the PASS record of an executed command adds `request_id_delivery` (`accepted` or `refused`); it takes effect on reload
 - `timeout_seconds` (default `30`) bounds connection setup, and `command_timeout_seconds` (default `30`) bounds how long a single command may run
 - `max_output_bytes` bounds each output stream; it defaults to `65536` and must not exceed `16777216`
 - `max_commands_per_minute` (default `30`) bounds the attempts one caller key may send for the host in a rolling minute, refused commands included; `max_concurrent_commands` (default `4`) bounds the commands one caller key may run for the host at the same time; negative values are refused
-- the command limits are counted per host alias and caller key, keep their state across a config reload, refuse an attempt over a limit at once with the limit name and the wait, and create no state for an unauthorized caller or an unknown host; a dynamic profile counts per profile and caller key, not per target host
+- the command limits are counted per host alias and caller key, keep their state across a config reload, refuse an attempt over a limit at once with the limit name and the wait, and create no state for an unauthorized caller or an unknown host; a dynamic profile counts per profile and caller key, not per target host; a check call and a rule request call count toward the same limits, each holding a running place only while that call runs
 - a running command returns its place on every exit path: an answer, an execution error, a cancellation and `command_timeout_seconds`
 - `api_keys` are normalized with trimming and de-duplication; the same token listed twice with different `ends_at` values is refused
 - an `api_keys` entry is either a plain token string or an object `{"key": "...", "ends_at": "..."}`; an object may carry no other field and must have `key`
@@ -837,11 +1095,13 @@ Watched directories:
 
 - `configs/`
 - `rules/`
+- the rule request state directory (default `state/`)
 
 Behavior:
 
 - config changes trigger a full config rescan
 - rule changes trigger a full rules reload
+- a change to the rule request state file flushes queued operator decision records to the audit log; the gateway reads the state file fresh on each filing, so denial cooldowns apply without a restart
 - host config updates refresh live config and replace the live MCP tool description and arguments
 - adding a host registers its MCP tool without restarting Aegis
 - removing a host deletes it from the in-memory registry and from the live MCP tool list
@@ -876,6 +1136,7 @@ Compose behavior:
   - `./rules` -> `/rules`
   - `./keys` -> `/keys`
   - `./certs` -> `/certs` (commented out by default; see below)
+- mounts writable: `./state` -> `/state` (rule request state shared with the operator's `requests` command)
 - publishes the configured SSE port on the host loopback interface (`127.0.0.1`) only
 
 Current compose env defaults:
@@ -883,6 +1144,7 @@ Current compose env defaults:
 - `AEGIS_TRANSPORT=sse`
 - `AEGIS_CONFIGS_DIR=/configs`
 - `AEGIS_RULES_DIR=/rules`
+- `AEGIS_STATE_DIR=/state`
 - `AEGIS_SSE_ADDR=:8443`
 - `AEGIS_SSE_BASE_URL=http://localhost:8443`
 - `AEGIS_SSE_BASE_PATH=/mcp`
@@ -950,7 +1212,7 @@ Important implementation detail:
 - HTTP transport requests challenge with `WWW-Authenticate: Bearer ...` when the token is missing or invalid
 - TLS can be disabled explicitly, but that mode is intended only for trusted local or lab environments
 - an empty or malformed `host_key_fingerprint` is rejected; there is no insecure host-key fallback
-- each host config bounds commands per caller key: `max_commands_per_minute` (default 30) counts attempts in a rolling minute and refused commands count, and `max_concurrent_commands` (default 4) counts running commands; an attempt over a limit is refused at once with the limit name and the wait, which the audit record repeats, and the limit state is created only after the caller and host checks so unknown tokens and removed hosts cannot grow it
+- each host config bounds commands per caller key: `max_commands_per_minute` (default 30) counts attempts in a rolling minute and refused commands count, and `max_concurrent_commands` (default 4) counts running commands; check calls and rule request calls count toward the same limits, holding a running place only while that call runs; an attempt over a limit is refused at once with the limit name and the wait, which the audit record repeats, and the limit state is created only after the caller and host checks so unknown tokens and removed hosts cannot grow it
 - TLS is required for the recommended deployment model
 
 ## Validation Performed In This Session

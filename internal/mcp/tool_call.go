@@ -20,6 +20,7 @@ type toolMode int
 const (
 	runCommand toolMode = iota
 	checkCommand
+	requestRule
 )
 
 // toolCall carries the state of one host tool invocation from the request
@@ -75,13 +76,19 @@ func (a *AegisServer) makeCheckHandler(alias string) server.ToolHandlerFunc {
 	return a.makeHandler(alias, checkCommand)
 }
 
+// makeRequestHandler returns the ToolHandlerFunc that files a rule request
+// for a command refused by the allow list of a specific host alias.
+func (a *AegisServer) makeRequestHandler(alias string) server.ToolHandlerFunc {
+	return a.makeHandler(alias, requestRule)
+}
+
 func (a *AegisServer) makeHandler(alias string, mode toolMode) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		call := a.newToolCall(ctx, req, alias, mode)
 		defer call.releaseLimitTicket()
 		outcome := call.run()
 		call.record(outcome.entry)
-		attachRequestID(ctx, outcome.result, call.correlationID)
+		attachRequestID(ctx, outcome.result, call.correlationID, call.mode)
 		return outcome.result, nil
 	}
 }
@@ -134,6 +141,8 @@ func (call *toolCall) runChecks() *callOutcome {
 		call.rejectMissingReason,
 		call.resolveExecutionConfig,
 		call.rejectStealthHostCheck,
+		call.rejectStealthHostRequest,
+		call.rejectUnpinnedRequestTarget,
 		call.parseCommand,
 		call.validateCommand,
 		call.rejectUnpinnedCheckTarget,

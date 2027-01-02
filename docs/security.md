@@ -109,6 +109,46 @@ A check is recorded as an audit entry marked with `check: true`; its `decision` 
 
 A check call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the check itself runs. A check over a limit is refused with the same refusal a real call gives.
 
+### Checking hosts and rule profiles from the terminal
+
+The gateway binary also has a read-only `check` subcommand for an operator:
+`aegis-ssh-mcp check [--host <alias>] [--json]`. It is not an MCP tool and
+agents cannot reach it over any transport. It validates each host config, the
+host name, the SSH port, the pinned host key and the configured sign-in, and it
+reports whether each rule profile in use is valid and which rules are loose.
+It never opens an SSH session or runs a command on a host: it authenticates
+and closes the connection. A host key that does not match the pin is reported
+with the presented fingerprint and rejected before any credential is sent; the
+check never accepts or saves a new host key. It writes no file, needs no new
+port and can run beside a running gateway. Each probed host adds one audit
+record with actor `aegis-system`, `operation_class` `host_check`, `check` set
+to `true`, the configured host alias and decision `PASS` or `FAIL`; command
+output is never captured. The report contains host names, addresses and rule
+patterns, and never a bearer token, password, key material or key path; see
+[operations.md](operations.md#checking-hosts-and-rule-profiles). Loose-rule
+findings at startup are logged once as a short count naming the command and
+never stop the gateway from starting.
+
+### Requesting a rule for a refused command
+
+Each host config also exposes a per-host request tool named `aegis_request_<alias>` beside the command and check tools. It takes the command text (and the same target and reason arguments as the other host tools) and lets an agent ask for a rule when a command is refused because it matches no allow-list entry.
+
+Only that refusal can be requested. A command that matched a blacklist entry, failed the parent-directory operand check, was refused by a pipeline filter rule or did not parse is refused with no request filed: there is no path to ask a person about an explicitly forbidden command. A command that is already allowed files nothing either. A piped command is refused with no request filed (`AEGIS BLOCKED - piped commands cannot be requested; request the first command by itself`): the derived rule is one anchored pattern while a full-command whitelist matches only the first pipeline segment, so approving a rule for a piped command would admit more than the requested command; the first command by itself can still be requested.
+
+The gateway derives the proposed rule itself from the parsed command; the agent never supplies a rule or a pattern. The rule is the executable and literal arguments of the single command, with every regular-expression character quoted, anchored at both ends (`^...$`): the strictest allow-list pattern that admits only that command. For a dynamic profile the caller-named target host must be in `pinned_hosts`: a request naming an unpinned target is refused with the same local map lookup the check tool uses, before the command is parsed, and no request is filed.
+
+A filed request gets a random 128-bit identifier and is stored in a bounded pending list for that host. The list holds at most 64 pending requests per host. Filing the same normalized command for the same target host again while its request is pending returns the existing request ID and adds no entry; for a dynamic profile a different caller-named target host is a separate request. When the list is full, a new request is refused with `AEGIS BLOCKED - pending rule request list for this host is full; no request was filed` and no entry is added; existing pending requests stay. A normalized command longer than 1000 characters is refused as too long to request; the bound applies to the normalized command text that is stored. Pending requests live in `rule-requests.state` in the rule request state directory (`AEGIS_STATE_DIR`, default the `state` directory beside the configs directory), shared with the operator's `requests` command; a host removed from the configuration loses its pending requests and denials. If the state directory cannot be written, the gateway logs a warning at start and keeps pending requests in memory only, and the operator command cannot see them.
+
+The operator decides requests with `aegis-ssh-mcp requests list`, `approve` and `deny`, run where the operator already controls the gateway's files (the command accepts no caller-side input and opens no listener). An approval writes the derived rule, or an edited anchored pattern the operator supplies, into the host's rule profile `whitelist_regex` array and lets the existing rule watcher reload it; a rule that does not parse or is not anchored at both ends fails the approval and nothing is written. A denial removes the request and remembers the denied command shape for that host for 24 hours; filing the same shape again during the cooldown is refused with `AEGIS BLOCKED - a rule request for this command was denied and cannot be filed again until the denial cooldown ends` and adds no request. The state file is read on each filing, so decisions apply without a restart; a state file that cannot be read or parsed refuses new filings rather than starting from an empty state. Every state change runs under an exclusive lock on a sibling lock file, waited for at most 5 seconds; a lock another process still holds after that refuses the operation instead of blocking the call (a filing is answered `AEGIS BLOCKED - the rule request could not be stored; no request was filed` and stores nothing). An approval writes the profile only while it still holds the content the confirmation was shown for and refuses, recording nothing, when another change landed meanwhile; the operator's list, approval confirmation and messages escape every stored rune with no visible glyph (control and format characters, default-ignorable code points, blank fillers and an unattached combining mark) as a `\uXXXX` escape so an invisible character cannot disguise a stored command or rule. Approval and denial write audit records linked to the request's record by `request_id`. See [docs/operations.md](operations.md#deciding-pending-rule-requests) for the operator flow and how to undo an approval.
+
+A rule request call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the request call runs. A request over a limit is refused with the same refusal a real call gives.
+
+The answer to the agent names only the request ID (`AEGIS REQUEST FILED - request id: <id>`): no pattern of the profile, no neighbouring commands and nothing about the deciding person. On a host with `stealth_mode` enabled the request tool is not offered at all, and a direct call is refused without inspecting the command (`AEGIS BLOCKED - rule requests are not available for this host`), so the flow cannot reveal that a refusal happened.
+
+Every filed request writes one audit record carrying the caller (`actor`), the configured host (`configured_host`), the requested command (`requested_command`), the derived rule (`derived_rule`) and the request ID (`request_id`), marked with `"rule_request": true`. For a dynamic profile the record also carries `target_host` with the caller-named target host, whether or not `log_commands` is enabled, redacted with the host's `redaction_patterns` when redaction is on. Because a person has to read the request, rule request records always include the requested command and derived rule, whether or not `log_commands` is enabled; both are redacted with the host's `redaction_patterns` when redaction is enabled, so enable `redaction_enabled` with patterns covering the secrets requests may carry. Filed rule request records are always written in full rather than counted into a refusal summary.
+
+An operator's approval or denial writes one audit record linked to the request's record by `request_id`: `actor` is `operator:<name>` for the local account that ran the `requests` command, `operation_class` is `rule_request_approval` or `rule_request_denial`, `decision` is `PASS` for an approval and `FAIL` for a denial, and `rule_decision` is `approved` or `denied`. The record repeats `configured_host`, `target_host` (dynamic profile), `requested_command` and `derived_rule`; an approval that edited the rule also carries the written pattern as `approved_rule`. Decision records wait in the shared state file until the gateway writes them to the audit log, so a decision made while the gateway is stopped is recorded at its next start. The operator command runs only where the operator already controls the gateway's files, accepts no caller-side input and opens no network listener; approval authority stays with whoever operates the gateway, the same person who could edit the profile by hand. This flow adds no notification channel and no new network surface; profile evolution under human supervision is part of the product's scope.
+
 ---
 
 ## 3. Hardened Distroless ("Scratch") Environment
@@ -163,14 +203,16 @@ Aegis emits one JSON record per command attempt to standard error (stderr), whic
 
 - `timestamp`
 - `correlation_id` — a random 128-bit identifier generated for that tool call, so one request can be followed across logs; omitted on a refusal summary record, which stands for several calls
-- `actor` — `local-stdio`, or `key:<12 hex>` derived from the SHA-256 of the caller's bearer token; the token itself is never stored
+- `actor` — `local-stdio`, `key:<12 hex>` derived from the SHA-256 of the caller's bearer token, `operator:<name>` on an operator's rule request decision, or `aegis-system` for gateway lifecycle records; the token itself is never stored
 - `configured_host` — the alias of the host config that served the call, never a caller-supplied target
 - `operation_class` — the validated executable name (for example `uptime`) when the rule profile accepted the executable, or `unclassified` when the request failed before parsing or the executable was not accepted
 - `agent_reason` — the caller-supplied claim explaining why the command was sent, when one was provided
 - `command` — present only when the host sets `"log_commands": true`; the normalized command text that was checked or sent, or the cleaned received text when it could not be parsed
-- `target_host` — present only for a dynamic profile with `"log_commands": true`; the requested target host
+- `target_host` — present for a dynamic profile with `"log_commands": true` on command and check records, and on a filed rule request record whether or not `log_commands` is enabled; the requested target host
 - `decision` — `PASS`, `FAIL`, `ERROR` or `CANCELLED`
 - `check` — `true` on a record for a command check from `aegis_check_<alias>`; omitted on records for real command calls. A check record has `decision` `PASS` when the command would be allowed and `FAIL` when it would be refused
+- `rule_request`, `request_id`, `requested_command`, `derived_rule` — on a record for a filed rule request from `aegis_request_<alias>`, holding the derived anchored rule, the normalized command, the random request ID and `"rule_request": true`; `requested_command` and `derived_rule` are redacted with the host's patterns when redaction is on
+- `rule_decision`, `approved_rule` — on a record for an operator's rule request decision: `rule_decision` is `approved` or `denied`, and `approved_rule` carries the edited pattern when an approval changed the derived rule
 - `request_id_delivery` — present on the `PASS` record of an executed command for a host that sets `send_request_id`: `accepted` when the server accepted the `AEGIS_REQ` environment variable, `refused` when it did not; omitted when the request ID was not sent
 - `duration_ms`, and `exit_code` when a command exited non-zero
 - `repeated` — present only on a refusal summary record (see [Bounded refusal records](#bounded-refusal-records)); how many refused calls the record counts
@@ -186,7 +228,9 @@ Every host tool answer carries the call's `correlation_id` in the MCP
 
 A client on a protocol version before `2025-06-18` does not read
 `structuredContent`, so its answer text also ends with one short line,
-`[request id: <id>]`. The value is the same one written to the audit record,
+`[request id: <id>]`; a rule request answer ends with `[correlation id: <id>]`
+instead, because its filed line already names the request's own ID. The value
+is the same one written to the audit record,
 so to find the record for an answer, search the audit stream for it:
 
 ```bash
@@ -221,7 +265,8 @@ when the server stops, any count still held back is written as one summary
 record.
 
 Records with any other decision (`PASS`, `ERROR`, `CANCELLED`), records for
-allowed command checks and gateway lifecycle records are written in full, one
+allowed command checks, filed rule request records (which carry a
+`request_id`) and gateway lifecycle records are written in full, one
 per call, as before. Each caller and host pair has its own budget, and a
 refused call recorded in full keeps its usual fields and its `correlation_id`.
 
@@ -311,7 +356,7 @@ Every host config has a per-stream capture cap, `max_output_bytes` (default `655
 ### Command Rate and Concurrency Limits
 A confused or taken over agent could otherwise open as many SSH sessions as it likes on a host. Each host config bounds the commands one caller key may send: `max_commands_per_minute` (default `30`) counts the attempts for that host in a rolling minute, and `max_concurrent_commands` (default `4`) counts the commands running at the same time. The count belongs to one caller key and one host config, so two tokens on the same host have separate budgets; a dynamic profile keeps one count per profile and caller key rather than per caller-supplied target host, so a target name cannot create new counters. Every attempt that passes the caller authorization and host registry checks counts, including a command the parser rejects or the rule profile refuses, so a caller cannot learn what is allowed without spending its budget. An attempt refused for a missing or unrecognized bearer token, a token used against another host's endpoint, or a host that is no longer configured is decided before the limit state is read, so such attempts cannot grow the gateway's memory; an idle counter expires with the rolling minute.
 
-A command over a limit is refused at once and never waits in a queue. The answer and the single audit record for that attempt name the limit (`max_commands_per_minute` or `max_concurrent_commands`) and how long to wait: for the per-minute limit, the time until the oldest counted attempt leaves the window; for the concurrent limit, at most the time the longest running command may still run under `command_timeout_seconds`. The record has decision `FAIL` and operation class `unclassified`. A running command keeps its place until it ends and returns it on every path: an answer, an execution error, a cancellation and a command time limit. Both the counts and the running commands survive a configuration reload; a new value applies to the next call. The limits apply to the host command tools and to the host check tools: a check call runs the same ordered checks, so it spends the caller's per-minute budget and is subject to the concurrent limit, holding a running place only while the check itself runs. `aegis_status` is the only tool that is not counted; it makes no SSH connection and neither limit applies to it.
+A command over a limit is refused at once and never waits in a queue. The answer and the single audit record for that attempt name the limit (`max_commands_per_minute` or `max_concurrent_commands`) and how long to wait: for the per-minute limit, the time until the oldest counted attempt leaves the window; for the concurrent limit, at most the time the longest running command may still run under `command_timeout_seconds`. The record has decision `FAIL` and operation class `unclassified`. A running command keeps its place until it ends and returns it on every path: an answer, an execution error, a cancellation and a command time limit. Both the counts and the running commands survive a configuration reload; a new value applies to the next call. The limits apply to the host command tools, the host check tools and the rule request tools: a check call or a rule request call runs the same ordered checks, so it spends the caller's per-minute budget and is subject to the concurrent limit, holding a running place only while that call runs. `aegis_status` is the only tool that is not counted; it makes no SSH connection and neither limit applies to it.
 
 ### Cancellation
 When a caller disconnects or the request context expires, the gateway closes the SSH session and aborts the command. This holds for both transports: a Streamable HTTP POST that is closed while the command runs, and an SSE client whose event stream is closed, cancel the running command. The audit record for that attempt is written with decision `CANCELLED`. Connection setup is bounded by `timeout_seconds`, and an in-progress command is bounded by `command_timeout_seconds` (default `30`), so an unresponsive peer or a command that never ends cannot hold a call or its resources indefinitely.
@@ -338,7 +383,7 @@ The shipped `docker-compose.yml` is written so the first install is closed by de
 
 ### Mounts
 
-`configs/`, `rules/`, `keys/` and `certs/` are bind-mounted **read-only** into the container. Aegis only ever reads them, and a compromised container cannot modify the rules or host definitions that constrain it. Host-side edits still propagate through the bind mount and are picked up by the file watcher, so configuration and rule changes are hot-reloaded without a restart.
+`configs/`, `rules/`, `keys/` and `certs/` are bind-mounted **read-only** into the container. Aegis only ever reads them, and a compromised container cannot modify the rules or host definitions that constrain it. Host-side edits still propagate through the bind mount and are picked up by the file watcher, so configuration and rule changes are hot-reloaded without a restart. The one writable mount is `state/`, holding only the rule request state file (`rule-requests.state`) shared with the operator's `requests` command; it never holds keys, tokens or output.
 
 ### Host-side permissions
 
@@ -347,6 +392,7 @@ The container runs as UID/GID `65532`. On the host:
 - private keys: `0600` (or `0400`) owned by the account that starts the container. The SSH layer refuses to load a key that is group- or world-readable, so this is enforced at runtime, not only documented.
 - host configs: `0600`. They contain bearer tokens and, for password auth, the SSH password in plain text.
 - the `configs/` directory: `0700` where practical, so the filenames and aliases are not world-readable either.
+- the `state/` directory: `0700` and its `rule-requests.state` file `0600` (the gateway creates the file with that mode). It holds requested commands and rules.
 - `certs/`: private key `0600`, certificate `0644`.
 
 A fresh checkout gives the example config `0644`; tighten it before use:
@@ -355,6 +401,8 @@ A fresh checkout gives the example config `0644`; tighten it before use:
 chmod 600 configs/*.json
 chmod 600 keys/* 2>/dev/null || true
 ```
+
+The optional first-start setup (`AEGIS_SETUP`) creates the host config and SSH key as `0600` and its directories as `0700` under the container user, and never replaces a file that already exists; see [operations.md](operations.md#first-start-from-container-settings).
 
 Verify the modes on the host:
 

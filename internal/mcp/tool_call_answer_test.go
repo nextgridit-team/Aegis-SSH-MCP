@@ -15,6 +15,13 @@ var (
 	correlationIDPattern      = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	requestIDTextLinePattern  = regexp.MustCompile("\n\\[request id: ([0-9a-f]{32})\\]$")
 	requestIDTextLineFragment = "[request id: "
+
+	// requestToolFiledAnswerPattern pins the complete answer text of a
+	// request tool call on a protocol version before 2025-06-18: the filed
+	// line names the pending request's ID and the fallback line names the
+	// call's correlation ID under its own wording, so the two identifiers
+	// cannot be confused.
+	requestToolFiledAnswerPattern = regexp.MustCompile(`^AEGIS REQUEST FILED - request id: ([0-9a-f]{32})\n\[correlation id: ([0-9a-f]{32})\]$`)
 )
 
 func answerCorrelationID(t *testing.T, res *mcpsdk.CallToolResult) string {
@@ -230,6 +237,52 @@ func TestRequestIDTextLineFollowsProtocolVersion(t *testing.T) {
 				t.Fatalf("answer body = %q, want the plain output before the request ID line", body)
 			}
 		})
+	}
+}
+
+// TestRequestToolAnswerNamesTwoIDsSeparatelyOnOldProtocol pins the complete
+// answer text of a request tool call on a protocol version before
+// 2025-06-18: the filed line names the pending request's ID and the
+// fallback line names the call's correlation ID under its own wording, so
+// neither identifier can be mistaken for the other.
+func TestRequestToolAnswerNamesTwoIDsSeparatelyOnOldProtocol(t *testing.T) {
+	t.Parallel()
+
+	h := newIsolationHarness(t, harnessOptions{alphaOutput: "alpha-up", betaOutput: "beta-up"})
+	base := withAccessContext(context.Background(), "token-alpha", "alpha-host")
+	ctx := contextWithProtocolVersion(base, t, h.server, "2024-11-05")
+
+	res := callHostTool(t, h.server.makeRequestHandler("alpha-host"), ctx, map[string]any{
+		"command": "printf synthetic-value",
+		"reason":  "ask for a rule for this command",
+	})
+
+	if res.IsError {
+		t.Fatalf("allow-list refusal was not filed: %q", resultText(t, res))
+	}
+	answer := resultText(t, res)
+	match := requestToolFiledAnswerPattern.FindStringSubmatch(answer)
+	if match == nil {
+		t.Fatalf("request tool answer on protocol 2024-11-05 is not the filed line plus a correlation ID line: %q", answer)
+	}
+	filedID, correlationID := match[1], match[2]
+	if filedID == correlationID {
+		t.Fatalf("filed request ID and correlation ID are the same value %q", filedID)
+	}
+
+	pending := h.server.ruleRequests.Pending("alpha-host")
+	if len(pending) != 1 || pending[0].ID != filedID {
+		t.Fatalf("pending request = %+v, want one request with ID %s", pending, filedID)
+	}
+	if id := answerCorrelationID(t, res); id != correlationID {
+		t.Fatalf("structured correlation_id %q does not match the fallback line's %q", id, correlationID)
+	}
+	if id := lastAuditCorrelationID(t, h.audit); id != correlationID {
+		t.Fatalf("audit correlation_id %q does not match the answer's %q", id, correlationID)
+	}
+	entries := decodeAudit(t, h.audit)
+	if len(entries) != 1 || entries[0]["request_id"] != filedID {
+		t.Fatalf("audit record does not carry the filed request ID %s: %v", filedID, entries)
 	}
 }
 

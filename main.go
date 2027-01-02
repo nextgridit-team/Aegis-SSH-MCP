@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"aegis-ssh-mcp/internal/audit"
+	"aegis-ssh-mcp/internal/firststart"
 	aegismcp "aegis-ssh-mcp/internal/mcp"
 	"aegis-ssh-mcp/internal/version"
 )
@@ -24,6 +25,13 @@ const bannerFormat = `
 `
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "requests" {
+		os.Exit(runRequestsCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "check" {
+		os.Exit(runCheckCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	_, _ = fmt.Fprintf(os.Stderr, bannerFormat, version.Version)
 
 	logger, err := newAuditLogger()
@@ -32,6 +40,9 @@ func main() {
 	}
 	configsDir := resolveDir("AEGIS_CONFIGS_DIR", "configs", "/configs")
 	rulesDir := resolveDir("AEGIS_RULES_DIR", "rules", "/rules")
+	if err := runFirstStart(configsDir, rulesDir); err != nil {
+		log.Fatalf("[AEGIS] Fatal: first-start setup failed: %v", err)
+	}
 
 	srv, err := aegismcp.NewAegisServer(configsDir, rulesDir, logger)
 	if err != nil {
@@ -66,6 +77,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("[AEGIS] Server exited with error: %v", err)
 	}
+}
+
+// runFirstStart applies the optional AEGIS_SETUP step before the server loads
+// its configuration.  It is off unless AEGIS_SETUP is true.
+func runFirstStart(configsDir, rulesDir string) error {
+	enabled, err := firststart.Enabled(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+	cfg, err := firststart.FromEnv(os.Getenv, configsDir, rulesDir)
+	if err != nil {
+		return err
+	}
+	return firststart.Run(cfg)
 }
 
 func startServer(srv *aegismcp.AegisServer, transport string) error {

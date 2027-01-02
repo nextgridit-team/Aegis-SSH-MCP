@@ -18,6 +18,7 @@ import (
 	"aegis-ssh-mcp/internal/audit"
 	"aegis-ssh-mcp/internal/config"
 	"aegis-ssh-mcp/internal/limit"
+	"aegis-ssh-mcp/internal/rulerequest"
 	"aegis-ssh-mcp/internal/rules"
 	sshexec "aegis-ssh-mcp/internal/ssh"
 	"aegis-ssh-mcp/internal/version"
@@ -39,6 +40,17 @@ type AegisServer struct {
 	// caller can add for one host.  It is created with the server and kept
 	// across config reloads.
 	refusals *refusalRecorder
+
+	// ruleRequests keeps the bounded pending rule request list per host.  It
+	// is created with the server and kept across config reloads; a removed
+	// host's pending requests are dropped.  When the state directory is
+	// usable it is shared with the operator's requests command.
+	ruleRequests *rulerequest.Store
+
+	// ruleRequestStateDir is the directory holding the shared rule request
+	// state file, watched so decision records reach the audit log promptly.
+	// It is empty when the store fell back to memory only.
+	ruleRequestStateDir string
 
 	watcher    *fsnotify.Watcher
 	configsDir string
@@ -72,6 +84,9 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	if err != nil {
 		return nil, fmt.Errorf("rule engine init: %w", err)
 	}
+	if summary := looseRuleSummary(ruleEngine.AllLooseRules()); summary != "" {
+		_, _ = fmt.Fprint(os.Stderr, summary)
+	}
 
 	hooks := &server.Hooks{}
 	mcpSrv := server.NewMCPServer(
@@ -81,11 +96,17 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		server.WithToolCapabilities(true),
 	)
 
+	ruleRequests, stateDir := openRuleRequestStore(configsDir, logger)
+
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("create fsnotify watcher: %w", err)
 	}
-	for _, dir := range []string{configsDir, rulesDir} {
+	watchDirs := []string{configsDir, rulesDir}
+	if stateDir != "" {
+		watchDirs = append(watchDirs, stateDir)
+	}
+	for _, dir := range watchDirs {
 		if err := watcher.Add(dir); err != nil {
 			watcher.Close()
 			return nil, fmt.Errorf("watch %s: %w", dir, err)
@@ -93,23 +114,25 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	}
 
 	a := &AegisServer{
-		mcpSrv:            mcpSrv,
-		ruleEngine:        ruleEngine,
-		logger:            logger,
-		limits:            limit.NewGuard(nil),
-		refusals:          newRefusalRecorder(nil),
-		watcher:           watcher,
-		configsDir:        configsDir,
-		rulesDir:          rulesDir,
-		now:               time.Now,
-		accessEndWarnings: newAccessEndWarningSet(),
-		configs:           make(map[string]*config.HostConfig),
-		keyGrants:         make(map[string]keyGrant),
-		pathAliases:       make(map[string]string),
-		sseServers:        make(map[string]http.Handler),
-		streamableServers: make(map[string]*streamableHostHandler),
-		sessionAccess:     make(map[string]accessContext),
-		stopCh:            make(chan struct{}),
+		mcpSrv:              mcpSrv,
+		ruleEngine:          ruleEngine,
+		logger:              logger,
+		limits:              limit.NewGuard(nil),
+		refusals:            newRefusalRecorder(nil),
+		ruleRequests:        ruleRequests,
+		ruleRequestStateDir: stateDir,
+		watcher:             watcher,
+		configsDir:          configsDir,
+		rulesDir:            rulesDir,
+		now:                 time.Now,
+		accessEndWarnings:   newAccessEndWarningSet(),
+		configs:             make(map[string]*config.HostConfig),
+		keyGrants:           make(map[string]keyGrant),
+		pathAliases:         make(map[string]string),
+		sseServers:          make(map[string]http.Handler),
+		streamableServers:   make(map[string]*streamableHostHandler),
+		sessionAccess:       make(map[string]accessContext),
+		stopCh:              make(chan struct{}),
 	}
 
 	hooks.AddAfterListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
@@ -153,6 +176,7 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		watcher.Close()
 		return nil, fmt.Errorf("sync configs: %w", err)
 	}
+	a.flushRuleRequestDecisions()
 
 	a.mu.RLock()
 	hostCount := len(a.configs)
@@ -182,6 +206,7 @@ func (a *AegisServer) Stop() {
 			_ = httpSrv.Shutdown(ctx)
 		}
 		a.refusals.Flush(a.logger)
+		a.flushRuleRequestDecisions()
 		_ = a.watcher.Close()
 	})
 }
@@ -232,6 +257,31 @@ func (a *AegisServer) checkToolDescription(cfg *config.HostConfig) string {
 	)
 }
 
+// requestToolDescription is the description of the per-host rule request
+// tool.  It states that only a refusal from matching no allow-list entry can
+// be requested, that the gateway derives the proposed rule, that the answer
+// carries only a request ID, and that nothing is opened or run.
+func (a *AegisServer) requestToolDescription(cfg *config.HostConfig) string {
+	if cfg.ConfigType == config.ConfigTypeDynamic {
+		return fmt.Sprintf(
+			"[Aegis] File a rule request on a caller-provided SSH host using dynamic profile %q (%s@<host>:%d) and rule profile %q for a command refused because it matches no allow-list entry. The gateway derives the proposed rule from the command; the agent supplies no rule. The answer names only the request ID. No SSH connection is opened, no name is resolved and nothing runs.",
+			cfg.Alias,
+			cfg.SSHUser,
+			cfg.SSHPort,
+			cfg.RuleProfile,
+		)
+	}
+
+	return fmt.Sprintf(
+		"[Aegis] File a rule request on host %q (%s@%s:%d) under rule profile %q for a command refused because it matches no allow-list entry. The gateway derives the proposed rule from the command; the agent supplies no rule. The answer names only the request ID. No SSH connection is opened, no name is resolved and nothing runs.",
+		cfg.Alias,
+		cfg.SSHUser,
+		cfg.HostIP,
+		cfg.SSHPort,
+		cfg.RuleProfile,
+	)
+}
+
 // syncConfigs rescans the configs directory and applies any adds, updates,
 // or removals to the in-memory registry and the MCP tool list.
 func (a *AegisServer) syncConfigs() error {
@@ -252,6 +302,13 @@ func (a *AegisServer) syncConfigs() error {
 
 	a.closeStreamableHosts(removed)
 	a.applyToolChanges(previous, cfgs, removed)
+	activeHosts := make(map[string]bool, len(cfgs))
+	for _, cfg := range cfgs {
+		activeHosts[cfg.Alias] = true
+	}
+	if err := a.ruleRequests.RetainHosts(activeHosts); err != nil {
+		a.logger.System("sync_configs", "ERROR", "rule request state: "+err.Error())
+	}
 	a.warnUnredactedCommandLogging(cfgs)
 	a.warnUpcomingAccessEnds()
 	return nil
@@ -389,12 +446,19 @@ func (a *AegisServer) runWatcher() {
 }
 
 func (a *AegisServer) handleFSEvent(event fsnotify.Event) {
-	if filepath.Ext(event.Name) != ".json" {
+	base := filepath.Base(event.Name)
+	isStateFile := a.ruleRequestStateDir != "" &&
+		base == rulerequest.StateFileName &&
+		filepath.Clean(filepath.Dir(event.Name)) == filepath.Clean(a.ruleRequestStateDir)
+	if filepath.Ext(event.Name) != ".json" && !isStateFile {
 		return
 	}
 
 	if event.Has(fsnotify.Create) || event.Has(fsnotify.Write) {
 		time.Sleep(50 * time.Millisecond)
+	}
+	if isStateFile {
+		a.flushRuleRequestDecisions()
 	}
 
 	switch filepath.Clean(filepath.Dir(event.Name)) {
@@ -405,6 +469,25 @@ func (a *AegisServer) handleFSEvent(event fsnotify.Event) {
 	case filepath.Clean(a.rulesDir):
 		a.reloadRules()
 	}
+}
+
+// openRuleRequestStore opens the shared rule request state file beside the
+// configs directory.  When the state directory cannot be prepared the server
+// keeps working with an in-memory list and says so, because existing
+// installations may run without a writable state mount.
+func openRuleRequestStore(configsDir string, logger *audit.Logger) (*rulerequest.Store, string) {
+	stateDir := rulerequest.ResolveStateDir(configsDir)
+	store, err := rulerequest.Open(filepath.Join(stateDir, rulerequest.StateFileName))
+	if err == nil {
+		return store, stateDir
+	}
+	reason := fmt.Sprintf(
+		"rule request state file in %s is unavailable: %v; pending requests are kept in memory only and the operator requests command cannot see them",
+		stateDir, err,
+	)
+	_, _ = fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: %s\n", reason)
+	logger.System("rule_request_state", "ERROR", reason)
+	return rulerequest.NewStore(), ""
 }
 
 // sanitizeAlias converts an alias into a valid MCP tool-name suffix by
@@ -429,6 +512,10 @@ func checkToolNameForAlias(alias string) string {
 	return "aegis_check_" + sanitizeAlias(alias)
 }
 
+func requestToolNameForAlias(alias string) string {
+	return "aegis_request_" + sanitizeAlias(alias)
+}
+
 func toolVisibleForContext(ctx context.Context, toolName string) bool {
 	if toolName == "aegis_status" {
 		return true
@@ -439,7 +526,9 @@ func toolVisibleForContext(ctx context.Context, toolName string) bool {
 		return true
 	}
 
-	return toolName == toolNameForAlias(access.Alias) || toolName == checkToolNameForAlias(access.Alias)
+	return toolName == toolNameForAlias(access.Alias) ||
+		toolName == checkToolNameForAlias(access.Alias) ||
+		toolName == requestToolNameForAlias(access.Alias)
 }
 
 // formatOutput assembles a human-readable result string from a command result.

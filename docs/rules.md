@@ -96,6 +96,24 @@ Before Aegis runs any SSH command, it does this:
 
 If any check fails, SSH is never attempted.
 
+## Requesting a Rule for a Refused Command
+
+Each host config exposes a per-host request tool named `aegis_request_<alias>` beside the command tool `aegis_ssh_<alias>` and the check tool `aegis_check_<alias>`. It takes the same `command` (and `reason`, and `host` for a dynamic profile) arguments and lets an agent file a request when a command is refused because it matches no allow-list entry.
+
+Only an allow-list refusal can be requested:
+
+- A command that matched a blacklist entry, failed the parent-directory operand check, was refused by a pipeline filter rule, could not be parsed, is a piped command, or is already allowed is answered with a refusal and no request is filed. A piped command is refused with `AEGIS BLOCKED - piped commands cannot be requested; request the first command by itself`: the derived rule is one anchored pattern, while a full-command whitelist matches only the first pipeline segment, so approving a rule for a piped command would admit more than the requested command. The first command by itself is still an allow-list miss and can be requested.
+- The gateway parses the command and derives the proposed rule itself. The agent never supplies a rule or a pattern. The derived rule is the executable and literal arguments of the single command, with every regular-expression character quoted and anchored at both ends (`^...$`), the strictest pattern that admits only that command.
+- A filed request gets a random 128-bit identifier and is stored in a bounded pending list for that host: at most 64 pending requests per host. Filing the same normalized command for the same target host again while its request is pending returns the existing request ID and adds no entry; for a dynamic profile a different caller-named target host is a separate request. When the list is full, a new request is refused and no entry is added; existing pending requests stay. A normalized command longer than 1000 characters is refused as too long to request; the bound applies to the normalized text that is stored.
+- A dynamic profile requires the caller-named target host to have a pinned host key in `pinned_hosts`; a request naming an unpinned target is refused with the same local lookup the check tool uses and no request is filed.
+- Pending requests are stored in `rule-requests.state` in the rule request state directory (`AEGIS_STATE_DIR`, default the `state` directory beside the configs directory; see [docs/operations.md](operations.md#deciding-pending-rule-requests)); removing a host from the configuration drops its pending requests and denials. A rule request call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the request call runs.
+- The answer names only the request ID (`AEGIS REQUEST FILED - request id: <id>`): no pattern of the profile, no neighbouring commands and nothing about the deciding person. On a host with `stealth_mode` enabled the request tool is not offered at all, and a direct call is refused without inspecting the command.
+- Every filed request writes an audit record with the caller, the configured host, the requested command, the derived rule and the request ID. For a dynamic profile it also carries `target_host` with the caller-named target host, whether or not `log_commands` is enabled.
+
+The operator decides pending requests with the gateway's own command (`aegis-ssh-mcp requests list|approve|deny`). Approving writes the rule into the host's profile, either the derived rule or an edited pattern the operator supplies, after checking it with the same strict loader the gateway uses: a rule that does not parse or is not anchored at both ends fails the approval and never lands, and the confirmation shows what the rule allows and its nearest refusals. Denying removes the request and remembers the denied command shape for that host for 24 hours, during which filing the same shape again is refused with `AEGIS BLOCKED - a rule request for this command was denied and cannot be filed again until the denial cooldown ends`. Both decisions are written to the gateway audit log with the deciding operator, the rule and the request ID. The whole flow, including how to undo an approval, is in [docs/operations.md](operations.md#deciding-pending-rule-requests).
+
+The approval target is a rule in the profile, not a one-time exception: once a request is approved and the rule is added to the profile, later calls go through the normal engine and no path around it is added. Approval authority stays with whoever operates the gateway, the same person who could edit the profile by hand. The request flow adds no notification channel and no new network surface. Profile evolution under human supervision is part of the product's scope. See [docs/security.md](security.md#requesting-a-rule-for-a-refused-command) for the trust model.
+
 ## Rule File Format
 
 A rule file looks like this:
@@ -241,6 +259,37 @@ A profile must include at least one non-empty whitelist array: `whitelist_regex`
 "allow_all_commands": true
 ```
 
+### `lint_exceptions`
+
+Optional.
+Records why a loose-rule finding is accepted in this profile (see
+[Loose-rule checks](#loose-rule-checks)). Each entry has a known `rule` name, a
+non-empty `reason`, and either `pattern` (one pattern) or `patterns` (a list).
+Every named pattern must exist in the profile, or be `allow_all_commands` when
+that setting is true, so an exception cannot go stale silently; an unknown rule
+name, a missing reason, a pattern not in the profile, or both `pattern` and
+`patterns` in one entry is refused when the file loads. Existing profiles
+without the field load unchanged.
+
+```json
+"lint_exceptions": [
+  {
+    "rule": "unrestricted-arguments",
+    "pattern": "^df(\\s+.*)?$",
+    "reason": "df only prints filesystem usage; options change the fields shown"
+  }
+]
+```
+
+The bundled profiles record the reason for every finding they accept in a
+sidecar file beside the profile, named `<profile>.lint-exceptions` (for example
+`debian-ops.lint-exceptions` beside `debian-ops.json`). The sidecar holds the
+same `profile_name` and `lint_exceptions` entries and is read when present, so
+none of the bundled profiles reports a warning. The suffix is not `.json`, so
+the sidecar is not a rule file: an earlier release that does not know this
+field or the sidecar still loads the bundled profile JSON unchanged, and the
+new release still accepts `lint_exceptions` inside a profile you write.
+
 ## Validation Order
 
 This is the exact order Aegis uses:
@@ -260,6 +309,52 @@ Important behavior:
 - A profile must contain at least one non-empty whitelist array unless it sets `allow_all_commands` to `true`.
 - Whitelist patterns must match the complete value, so they start with `^` and end with `$`. List the operands a command may take inside the pattern; do not stop a pattern after the command name.
 - Any command argument that contains a `..` path segment is refused for every profile before the profile rules are checked. This includes a value written after `=`. Use an absolute path without parent-directory segments instead.
+
+## Loose-rule checks
+
+`aegis-ssh-mcp check` reports, for every rule profile in use, rules that allow
+more than they probably should. The checks use the same rule loader as the
+gateway (a profile that fails to load is reported as invalid, not re-parsed),
+and a finding gives the rule, the reason and a tighter example. A finding is a
+warning: the gateway logs one short startup line with the count and the name of
+the command, and never refuses to start because of it.
+
+The checks are:
+
+1. `unrestricted-arguments` — a whitelist pattern leaves the argument tail
+   open (`(\s+.*)?$`, `\s.*$` or an unlimited repeated operand group), so
+   options and operands the author did not review also pass.
+   Tighter example: `^df(?: -h|-k|-T)?$`.
+2. `unanchored-pattern` — a whitelist pattern does not start with `^` and end
+   with `$`, so it matches part of the value and accepts trailing text or a
+   longer name. Tighter example: `^ls(?: -l)?$`.
+3. `catch-all-allow` — a whitelist pattern matches any command or executable,
+   or the profile sets `allow_all_commands`, so there is no allowlist boundary.
+   Tighter example: list the needed executables and command shapes instead of
+   `^.*$`.
+4. `open-path` — a whitelist pattern accepts an arbitrary path operand for a
+   program that reads or writes files, with no fixed absolute folder, so the
+   caller can name any file the SSH account can reach. Tighter example:
+   `^cat\s+/var/log/\S+$`.
+5. `program-launcher` — the executable allowlist includes a shell, interpreter,
+   runner, service manager, container or cluster tool that can start another
+   program from its arguments; the program it names runs with the same SSH
+   access. Tighter example: allow the specific program the host needs instead
+   of the launcher, and use one exact command pattern.
+6. `file-writer` — the executable allowlist includes a program that can write
+   or change files or host state (package managers, `tee`, `cp`, `mv`, `rm`,
+   `chmod`, `sed` and similar), so the profile can change the host rather than
+   only inspect it. Tighter example: keep write-capable programs in an ops
+   profile that names each subcommand, or use a read-only profile on a host
+   that only needs inspection.
+7. `sudo-open` — a whitelist pattern allows `sudo` without fixing the command
+   it runs, so any program can run with elevated rights. Tighter example:
+   `^sudo\s+/usr/bin/systemctl\s+restart\s+nginx\.service$`.
+
+Use `lint_exceptions` (see [Supported Fields](#lint_exceptions)) to accept a
+finding with a recorded reason in a custom profile. The bundled profiles
+record their reasons in the `<profile>.lint-exceptions` sidecar beside each
+rule file.
 
 ## Pattern Anchoring and Path Arguments
 

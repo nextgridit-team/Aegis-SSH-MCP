@@ -14,6 +14,10 @@ const MaxCommandLength = 2000
 // profile's audit entry, including the truncation marker.
 const MaxTargetHostLength = 300
 
+// MaxDerivedRuleLength bounds the derived rule text stored in a rule request
+// audit entry, including the truncation marker.
+const MaxDerivedRuleLength = 2048
+
 // truncationSuffix marks text that was cut to fit its audit field.
 const truncationSuffix = " ...[truncated]"
 
@@ -40,6 +44,13 @@ func NormalizeTargetHost(host string) string {
 // only that normalization.
 func Command(text string) string {
 	return singleLine(text, MaxCommandLength)
+}
+
+// DerivedRule normalizes the derived rule text of a rule request audit record
+// to one line and caps it at MaxDerivedRuleLength characters, with a marker
+// when shortened.
+func DerivedRule(rule string) string {
+	return singleLine(rule, MaxDerivedRuleLength)
 }
 
 // TargetHost normalizes the caller-requested target host of a dynamic profile

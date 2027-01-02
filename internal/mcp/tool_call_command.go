@@ -32,6 +32,9 @@ func (call *toolCall) parseCommand() *callOutcome {
 // and records the validated command for execution.
 func (call *toolCall) validateCommand() *callOutcome {
 	validation := call.server.ruleEngine.Validate(call.execCfg.RuleProfile, call.parsed)
+	if call.isRequest() {
+		return call.handleRuleRequest(validation)
+	}
 	if validation.Passed {
 		call.operationClass = audit.OperationClass(call.parsed.Executable)
 		call.validated = validatedCommand{normalized: call.parsed.Normalized}

@@ -86,6 +86,12 @@ At the end it prints three things: the public key line to add on the host, the M
 
 The installer also accepts options for a non-interactive install (`--host-name`, `--host`, `--ssh-port`, `--ssh-user`, `--profile`, `--fingerprint`), `--add-host`, `--dir`, `--port`, `--version`, `--dry-run` and `--help`. Without a terminal and without a host it prepares the folder, starts nothing and prints the next command. Running it again updates the image and keeps configs, keys, tokens and changed rule profiles. All options, the manual steps, updating and removing are in [`docs/operations.md`](docs/operations.md).
 
+After an installation or a change, check the configured hosts and rule profiles
+with `docker exec aegis-ssh-mcp /usr/local/bin/aegis-ssh-mcp check` (add
+`--json` for scripts); the read-only check opens no session and runs no
+command on a host, and its output contains host names and addresses. Details
+are in [`docs/operations.md`](docs/operations.md#checking-hosts-and-rule-profiles).
+
 ## How it works
 
 For each command request, Aegis follows the same basic flow:
@@ -145,7 +151,7 @@ Each JSON file in [`configs/`](configs/) describes either one fixed remote host 
 A fixed host config creates:
 
 - one MCP endpoint per transport (Streamable HTTP and legacy SSE)
-- one host-scoped SSH tool and its check tool
+- one host-scoped SSH tool, its check tool and its rule request tool (the rule request tool is not offered when `stealth_mode` is on)
 - one assigned rule profile
 - one bearer-token boundary for HTTP
 
@@ -295,8 +301,10 @@ need no extra setting.
 The README is meant to help you understand and try Aegis quickly. The deeper docs are here:
 
 - [`docs/operations.md`](docs/operations.md): one-line install, all installer options, manual install, upgrade, rollback, backup and removal
+- [`docs/unraid.md`](docs/unraid.md): Unraid Community Apps template, first-start setup and the home-network connection guide
 - [`docs/security.md`](docs/security.md): threat model, validation logic, pipeline handling, container hardening, and SSH session behavior
 - [`docs/audit-forwarding.md`](docs/audit-forwarding.md): optional copy of every audit record to a syslog receiver over TLS
+- [`docs/auditd.md`](docs/auditd.md): find a command on the target server in its own `auditd` log, and what the two logs can and cannot prove together
 - [`docs/config.md`](docs/config.md): host config fields, hot reload behavior, aliases, API keys, and key paths
 - [`docs/rules.md`](docs/rules.md): rule profile design, whitelists, blacklists, argument constraints, and starter profiles
 - [`docs/FAQ.md`](docs/FAQ.md): common questions and operational notes
