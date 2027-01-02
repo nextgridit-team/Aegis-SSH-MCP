@@ -785,3 +785,95 @@ func TestLeadingProgramsReadWildcardAndClassTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestLooseRulesCoverProgramPathAndGroupedQuotedShapes(t *testing.T) {
+	t.Parallel()
+
+	const tightProgram = `{"profile_name":"p","whitelist_regex":["^hostname$"]}`
+	const tightCat = `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+/var/log/\\S+$"]}`
+
+	cases := []struct {
+		name  string
+		rule  string
+		loose string
+		tight string
+	}{
+		{
+			name:  "program token class with separator",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^\\Snv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "program token negated class with separator",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^[^a]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "program token class member list with separator",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^[a-z/v]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "program token path before class",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^/[a-z]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "program token wide negated class with separator",
+			rule:  RuleProgramLauncher,
+			loose: `{"profile_name":"p","whitelist_regex":["^[^f-z]nv\\s+\\S+$"]}`,
+			tight: tightProgram,
+		},
+		{
+			name:  "quoted span inside optional group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:'[^,]*')?\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "quoted span with inner group inside optional group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+('(?:[^,]*)')?\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "quoted span inside starred group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:'[^,]*')*\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+		{
+			name:  "quoted span inside nested optional group",
+			rule:  RuleUnrestrictedArguments,
+			loose: `{"profile_name":"p","executable_whitelist_regex":["^cat$"],"whitelist_regex":["^cat\\s+(?:(?:'[^,]*'))?\\s+\\S+$"]}`,
+			tight: tightCat,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			profile, err := loadTestProfile(t, tc.loose)
+			if err != nil {
+				t.Fatalf("load loose profile: %v", err)
+			}
+			if findings := profile.LooseRules(); !hasFinding(findings, tc.rule) {
+				t.Fatalf("loose profile did not report %s: %+v", tc.rule, findings)
+			}
+
+			tight, err := loadTestProfile(t, tc.tight)
+			if err != nil {
+				t.Fatalf("load tight profile: %v", err)
+			}
+			if tightFindings := tight.LooseRules(); len(tightFindings) != 0 {
+				t.Fatalf("tight profile reported findings: %+v", tightFindings)
+			}
+		})
+	}
+}
