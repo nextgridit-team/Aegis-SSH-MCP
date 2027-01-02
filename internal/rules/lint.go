@@ -138,12 +138,10 @@ var writerPrograms = []string{
 	"pacman", "git", "tar", "unzip", "zip",
 }
 
-var pathPrograms = map[string]bool{
-	"cat": true, "ls": true, "tail": true, "head": true, "grep": true, "zgrep": true,
-	"less": true, "more": true, "find": true, "stat": true, "file": true, "du": true,
-	"wc": true, "sed": true, "awk": true, "strings": true, "tar": true, "cp": true,
-	"mv": true, "rm": true, "tee": true, "chmod": true, "chown": true, "ln": true,
-	"touch": true, "truncate": true, "dd": true, "sort": true, "uniq": true, "cut": true,
+var pathPrograms = []string{
+	"cat", "ls", "tail", "head", "grep", "zgrep", "less", "more", "find", "stat", "file", "du",
+	"wc", "sed", "awk", "strings", "tar", "cp", "mv", "rm", "tee", "chmod", "chown", "ln",
+	"touch", "truncate", "dd", "sort", "uniq", "cut",
 }
 
 // LooseRules returns the loose-rule findings for the profile, with recorded
@@ -287,20 +285,17 @@ func (c *looseRuleCollector) addProgramCapability(pattern string, programs []str
 
 func firstProgramInList(programs, list []string) string {
 	for _, program := range programs {
-		if firstMatchingProgramName(program, list) {
-			return program
+		for _, candidate := range list {
+			if programNameMatches(program, candidate) {
+				return candidate
+			}
 		}
 	}
 	return ""
 }
 
 func firstPathProgram(raw string) string {
-	for _, program := range leadingPrograms(raw) {
-		if pathPrograms[program] {
-			return program
-		}
-	}
-	return ""
+	return firstProgramInList(leadingPrograms(raw), pathPrograms)
 }
 
 func firstMatchingProgram(re *regexp.Regexp, programs []string) string {
@@ -312,13 +307,14 @@ func firstMatchingProgram(re *regexp.Regexp, programs []string) string {
 	return ""
 }
 
-func firstMatchingProgramName(program string, list []string) bool {
-	for _, candidate := range list {
-		if candidate == program {
-			return true
-		}
+// programNameMatches reports whether a program-name candidate, which may hold
+// wildcard and class fragments, matches one concrete program name.
+func programNameMatches(candidate, name string) bool {
+	re, err := regexp.Compile("^(?:" + candidate + ")$")
+	if err != nil {
+		return false
 	}
-	return false
+	return re.MatchString(strings.ToLower(name))
 }
 
 var catchAllCommands = []string{"x", "x y", "rm -rf /tmp/example", "a b c d e", "whoami"}
