@@ -149,6 +149,9 @@ fail_download() {
     *)
       emit_status "$1"
       echo "curl: (22) The requested URL returned error: $1" >&2
+      if [ "$1" = "404" ]; then
+        exit 22
+      fi
       exit "${STUB_FAIL_RC:-22}"
       ;;
   esac
@@ -208,7 +211,7 @@ case "$url" in
     emit_status 200
     exit 0
     ;;
-  */rules/*.json)
+  */rules/*)
     rule_name=${url##*/}
     rule_source=${STUB_RULES_SOURCE:-/nonexistent}
     if [ -f "$rule_source/$rule_name" ]; then
@@ -970,6 +973,50 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotEqual(old_image, f"{IMAGE_NAME}:v2.0.0")
         app_logs = result.stdout + result.stderr
         self.assertNotIn("Nothing was installed", app_logs)
+
+    def test_update_keeps_changed_profile_sidecar_pair(self):
+        target = self.root / "install-sidecar-pair"
+        first = self.run_script(*self.host_args(target))
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        profile = target / "rules" / "docker-readonly.json"
+        sidecar = target / "rules" / "docker-readonly.lint-exceptions"
+        profile.write_text(profile.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        sidecar.write_text(sidecar.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        profile_before = profile.read_bytes()
+        sidecar_before = sidecar.read_bytes()
+
+        alt_rules = self.root / "alt-sidecar-rules"
+        alt_rules.mkdir()
+        for path in (ROOT / "rules").iterdir():
+            data = path.read_text(encoding="utf-8")
+            if path.name.startswith("docker-readonly"):
+                data += "\n\n"
+            (alt_rules / path.name).write_text(data, encoding="utf-8")
+
+        second = self.run_script(
+            "--dir", str(target), "--version", "v2.1.0",
+            extra_env={"STUB_RULES_SOURCE": str(alt_rules)},
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("Kept the changed rule profile rules/docker-readonly.json.", second.stderr)
+        self.assertEqual(profile.read_bytes(), profile_before)
+        self.assertEqual(sidecar.read_bytes(), sidecar_before)
+
+    def test_sidecar_missing_on_older_file_ref_is_tolerated(self):
+        target = self.root / "install-old-rules"
+        alt_rules = self.root / "old-ref-rules"
+        alt_rules.mkdir()
+        for path in (ROOT / "rules").glob("*.json"):
+            (alt_rules / path.name).write_bytes(path.read_bytes())
+        result = self.run_script(
+            *self.host_args(target),
+            extra_env={"STUB_RULES_SOURCE": str(alt_rules)},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = sorted(p.name for p in (target / "rules").iterdir())
+        self.assertEqual(installed, sorted(p.name for p in alt_rules.iterdir()))
+        manifest = (target / ".rules.sha256").read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(manifest), len(installed))
 
     def test_rerun_keeps_digest_pinned_image(self):
         target = self.root / "install-digest"

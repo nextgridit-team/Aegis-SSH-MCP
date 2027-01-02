@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,6 +117,40 @@ func TestNewAuditLoggerRejectsInvalidForwardingSettings(t *testing.T) {
 
 	if _, err := newAuditLogger(); err == nil {
 		t.Fatal("expected an invalid boolean setting error")
+	}
+}
+
+func TestRunCheckCommandUsesResolvedDirectories(t *testing.T) {
+	root := t.TempDir()
+	configsDir := filepath.Join(root, "configs")
+	rulesDir := filepath.Join(root, "rules")
+	for _, dir := range []string{configsDir, rulesDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	profile := `{"profile_name":"tight","executable_whitelist_regex":["^whoami$"]}`
+	if err := os.WriteFile(filepath.Join(rulesDir, "tight.json"), []byte(profile), 0o600); err != nil {
+		t.Fatalf("write rule file: %v", err)
+	}
+	t.Setenv("AEGIS_CONFIGS_DIR", configsDir)
+	t.Setenv("AEGIS_RULES_DIR", rulesDir)
+	t.Setenv("AEGIS_AUDIT_SYSLOG_ADDR", "")
+	t.Setenv("AEGIS_AUDIT_SYSLOG_PLAIN", "")
+	t.Setenv("AEGIS_AUDIT_SYSLOG_CA_FILE", "")
+
+	var stdout, stderr bytes.Buffer
+	if code := runCheckCommand([]string{"--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("check exit code = %d, want 0; stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"ok": true`) || !strings.Contains(stdout.String(), `"rule_profiles": []`) {
+		t.Fatalf("unexpected JSON output: %s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runCheckCommand([]string{"--bogus"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("bad option exit code = %d, want 2", code)
 	}
 }
 
