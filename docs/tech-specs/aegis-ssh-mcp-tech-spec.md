@@ -303,6 +303,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- cli.go
 |-- configs
 |   `-- example-host.json
+|-- deploy
+|   `-- unraid
+|       `-- aegis-ssh-mcp.xml
 |-- docker-compose.yml
 |-- docs
 |   |-- FAQ.md
@@ -313,8 +316,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |-- readme-authoring.md
 |   |-- rules.md
 |   |-- security.md
-|   `-- tech-specs
-|       `-- aegis-ssh-mcp-tech-spec.md
+|   |-- tech-specs
+|   |   `-- aegis-ssh-mcp-tech-spec.md
+|   `-- unraid.md
 |-- go.mod
 |-- go.sum
 |-- install.sh
@@ -347,8 +351,17 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- limits_test.go
 |   |   |-- loader.go
 |   |   |-- loader_test.go
+|   |   |-- request_id_test.go
 |   |   |-- require_reason_test.go
 |   |   `-- strict_config_test.go
+|   |-- firststart
+|   |   |-- behaviour_test.go
+|   |   |-- env_test.go
+|   |   |-- file.go
+|   |   |-- first_test.go
+|   |   |-- host.go
+|   |   |-- setup.go
+|   |   `-- tls.go
 |   |-- limit
 |   |   |-- guard.go
 |   |   `-- guard_test.go
@@ -372,6 +385,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- protocol_metadata_test.go
 |   |   |-- reason.go
 |   |   |-- reason_test.go
+|   |   |-- request_id_test.go
+|   |   |-- rule_request_limits_test.go
 |   |   |-- rule_request_test.go
 |   |   |-- server.go
 |   |   |-- server_test.go
@@ -406,6 +421,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- store.go
 |   |   `-- store_test.go
 |   |-- rules
+|   |   |-- bundled_profile_compat_test.go
 |   |   |-- bundled_profiles_test.go
 |   |   |-- docker_profile_test.go
 |   |   |-- docker_readonly_profile_test.go
@@ -416,8 +432,12 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- fuzz_test.go
 |   |   |-- inspect.go
 |   |   |-- lint.go
+|   |   |-- lint_sidecar.go
+|   |   |-- lint_sidecar_test.go
 |   |   |-- lint_test.go
 |   |   |-- logs_readonly_find_test.go
+|   |   |-- network_diagnostics_arp_test.go
+|   |   |-- network_diagnostics_dig_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
 |   |   |-- pipeline_fuzz_test.go
@@ -428,6 +448,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- requestrule.go
 |   |   |-- requestrule_test.go
 |   |   |-- service_profile_bounds_test.go
+|   |   |-- ss_profiles_test.go
 |   |   `-- validation_executable_test.go
 |   |-- ssh
 |   |   |-- executor.go
@@ -435,7 +456,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- permissions_test.go
 |   |   |-- probe.go
 |   |   |-- probe_test.go
-|   |   `-- redaction_test.go
+|   |   |-- redaction_test.go
+|   |   |-- request_id.go
+|   |   `-- request_id_test.go
 |   |-- strictjson
 |   |   |-- duplicate.go
 |   |   `-- duplicate_test.go
@@ -448,30 +471,51 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- main_test.go
 |-- rules
 |   |-- debian-ops.json
+|   |-- debian-ops.lint-exceptions
 |   |-- debian-readonly.json
+|   |-- debian-readonly.lint-exceptions
 |   |-- docker-ops.json
+|   |-- docker-ops.lint-exceptions
 |   |-- docker-readonly.json
+|   |-- docker-readonly.lint-exceptions
 |   |-- kubernetes-readonly.json
+|   |-- kubernetes-readonly.lint-exceptions
 |   |-- linux-firewall-readonly.json
 |   |-- logs-readonly.json
+|   |-- logs-readonly.lint-exceptions
 |   |-- network-diagnostics.json
+|   |-- network-diagnostics.lint-exceptions
 |   |-- opnsense-readonly.json
 |   |-- package-readonly.json
+|   |-- package-readonly.lint-exceptions
 |   |-- panos-readonly.json
 |   |-- proxmox-ops.json
+|   |-- proxmox-ops.lint-exceptions
 |   |-- proxmox-readonly.json
+|   |-- proxmox-readonly.lint-exceptions
 |   |-- readonly-safe.json
+|   |-- readonly-safe.lint-exceptions
 |   |-- rhel-ops.json
+|   |-- rhel-ops.lint-exceptions
 |   |-- rhel-readonly.json
+|   |-- rhel-readonly.lint-exceptions
 |   |-- systemd-ops.json
+|   |-- systemd-ops.lint-exceptions
 |   |-- ubuntu-ops.json
-|   `-- ubuntu-readonly.json
+|   |-- ubuntu-ops.lint-exceptions
+|   |-- ubuntu-readonly.json
+|   `-- ubuntu-readonly.lint-exceptions
 |-- scripts
 |   `-- verify-image.sh
+|-- tech_spec_layout_test.go
 |-- tests
 |   |-- install_script_e2e.py
 |   |-- install_script_test.go
 |   |-- install_script_test.py
+|   |-- unraid-template.py
+|   |-- unraid_template.py
+|   |-- unraid_template_test.go
+|   |-- unraid_template_test.py
 |   |-- verify_image_test.go
 |   `-- verify_image_test.py
 `-- versions_test.go
