@@ -47,6 +47,12 @@ type toolCall struct {
 	operationClass string
 	validated      validatedCommand
 
+	// accessEnd is the earliest access end that applies to this call, and
+	// accessEndReason names that end.  Both are zero and empty when neither
+	// the host entry nor the caller key has an end.
+	accessEnd       time.Time
+	accessEndReason string
+
 	// limitTicket holds the running-command place of an accepted call.
 	limitTicket *limit.Ticket
 }
@@ -130,6 +136,7 @@ func (call *toolCall) runChecks() *callOutcome {
 		call.rejectEmptyCommand,
 		call.rejectUnauthorizedCaller,
 		call.rejectRemovedHost,
+		call.rejectEndedAccess,
 		call.enforceCommandLimits,
 		call.rejectMissingReason,
 		call.resolveExecutionConfig,

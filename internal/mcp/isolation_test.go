@@ -320,7 +320,7 @@ func writeFixtureConfig(t *testing.T, dir, keysDir string, fixture *sshFixture, 
 		RuleProfile:        "test-readonly",
 		TimeoutSeconds:     5,
 		HostKeyFingerprint: gossh.FingerprintSHA256(hostKey.public),
-		APIKeys:            []string{token},
+		APIKeys:            []config.APIKey{{Key: token}},
 		MaxOutputBytes:     maxOutputBytes,
 	}
 

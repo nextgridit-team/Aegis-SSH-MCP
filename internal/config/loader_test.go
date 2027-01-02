@@ -168,7 +168,7 @@ func TestValidateNormalizesAPIKeys(t *testing.T) {
 		KeyPath:            "/keys/test.pem",
 		RuleProfile:        "readonly-safe",
 		HostKeyFingerprint: testFingerprint,
-		APIKeys:            []string{" alpha ", "", "beta", "alpha"},
+		APIKeys:            []APIKey{{Key: " alpha "}, {Key: ""}, {Key: "beta"}, {Key: "alpha"}},
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -178,7 +178,7 @@ func TestValidateNormalizesAPIKeys(t *testing.T) {
 	if len(cfg.APIKeys) != 2 {
 		t.Fatalf("expected 2 normalized API keys, got %d", len(cfg.APIKeys))
 	}
-	if cfg.APIKeys[0] != "alpha" || cfg.APIKeys[1] != "beta" {
+	if cfg.APIKeys[0].Key != "alpha" || cfg.APIKeys[1].Key != "beta" {
 		t.Fatalf("unexpected normalized API keys: %v", cfg.APIKeys)
 	}
 }

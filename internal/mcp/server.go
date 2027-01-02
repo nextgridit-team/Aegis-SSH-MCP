@@ -56,9 +56,17 @@ type AegisServer struct {
 	configsDir string
 	rulesDir   string
 
+	// now reads the time used for access end decisions.  It is time.Now in
+	// production; tests replace it through setClock with a clock they control.
+	now func() time.Time
+
+	// accessEndWarnings remembers the ends warned about since this server
+	// started, so each end warns once per start.
+	accessEndWarnings *accessEndWarningSet
+
 	mu                sync.RWMutex
 	configs           map[string]*config.HostConfig
-	apiKeyAliases     map[string]string
+	keyGrants         map[string]keyGrant
 	pathAliases       map[string]string
 	sseServers        map[string]http.Handler
 	streamableServers map[string]*streamableHostHandler
@@ -116,8 +124,10 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 		watcher:             watcher,
 		configsDir:          configsDir,
 		rulesDir:            rulesDir,
+		now:                 time.Now,
+		accessEndWarnings:   newAccessEndWarningSet(),
 		configs:             make(map[string]*config.HostConfig),
-		apiKeyAliases:       make(map[string]string),
+		keyGrants:           make(map[string]keyGrant),
 		pathAliases:         make(map[string]string),
 		sseServers:          make(map[string]http.Handler),
 		streamableServers:   make(map[string]*streamableHostHandler),
@@ -280,14 +290,14 @@ func (a *AegisServer) syncConfigs() error {
 		return err
 	}
 
-	apiKeyAliases, pathAliases, err := buildHostAccessState(cfgs)
+	keyGrants, pathAliases, err := buildHostAccessState(cfgs)
 	if err != nil {
 		return err
 	}
 
 	a.mu.Lock()
 	previous := copyHostConfigs(a.configs)
-	removed := a.applyConfigState(cfgs, apiKeyAliases, pathAliases)
+	removed := a.applyConfigState(cfgs, keyGrants, pathAliases)
 	a.mu.Unlock()
 
 	a.closeStreamableHosts(removed)
@@ -300,6 +310,7 @@ func (a *AegisServer) syncConfigs() error {
 		a.logger.System("sync_configs", "ERROR", "rule request state: "+err.Error())
 	}
 	a.warnUnredactedCommandLogging(cfgs)
+	a.warnUpcomingAccessEnds()
 	return nil
 }
 
@@ -315,7 +326,7 @@ func copyHostConfigs(configs map[string]*config.HostConfig) map[string]*config.H
 // returns the aliases that were removed. The caller holds a.mu.
 func (a *AegisServer) applyConfigState(
 	cfgs []*config.HostConfig,
-	apiKeyAliases map[string]string,
+	keyGrants map[string]keyGrant,
 	pathAliases map[string]string,
 ) []string {
 	desired := make(map[string]*config.HostConfig, len(cfgs))
@@ -335,7 +346,7 @@ func (a *AegisServer) applyConfigState(
 	for alias, cfg := range desired {
 		a.configs[alias] = cfg
 	}
-	a.apiKeyAliases = apiKeyAliases
+	a.keyGrants = keyGrants
 	a.pathAliases = pathAliases
 	return removed
 }
@@ -403,16 +414,23 @@ func (a *AegisServer) aliasForAPIKey(key string) (string, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	alias, ok := a.apiKeyAliases[key]
-	return alias, ok
+	grant, ok := a.keyGrants[key]
+	return grant.alias, ok
 }
 
 // runWatcher processes fsnotify events and reacts to config and rule changes.
+// It also looks for access ends that came within the warning lead while the
+// gateway runs, so an end that was still far away when the config loaded is
+// announced too.
 func (a *AegisServer) runWatcher() {
+	ticker := time.NewTicker(accessEndWarningInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-a.stopCh:
 			return
+		case <-ticker.C:
+			a.warnUpcomingAccessEnds()
 		case event, ok := <-a.watcher.Events:
 			if !ok {
 				return

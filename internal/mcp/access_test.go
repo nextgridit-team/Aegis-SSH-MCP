@@ -15,8 +15,8 @@ func TestBuildHostAccessStateBuildsSingleHostTokenMap(t *testing.T) {
 	t.Parallel()
 
 	cfgs := []*config.HostConfig{
-		{Alias: "proxmox-node", APIKeys: []string{"proxmox-token"}},
-		{Alias: "dell-r820", APIKeys: []string{"dell-token"}},
+		{Alias: "proxmox-node", APIKeys: []config.APIKey{{Key: "proxmox-token"}}},
+		{Alias: "dell-r820", APIKeys: []config.APIKey{{Key: "dell-token"}}},
 	}
 
 	tokenAliases, pathAliases, err := buildHostAccessState(cfgs)
@@ -24,8 +24,8 @@ func TestBuildHostAccessStateBuildsSingleHostTokenMap(t *testing.T) {
 		t.Fatalf("build host access state: %v", err)
 	}
 
-	if got := tokenAliases["proxmox-token"]; got != "proxmox-node" {
-		t.Fatalf("expected proxmox-token to map to proxmox-node, got %q", got)
+	if got := tokenAliases["proxmox-token"]; got.alias != "proxmox-node" {
+		t.Fatalf("expected proxmox-token to map to proxmox-node, got %q", got.alias)
 	}
 	if got := pathAliases["dell-r820"]; got != "dell-r820" {
 		t.Fatalf("expected endpoint alias to map to dell-r820, got %q", got)
@@ -37,8 +37,8 @@ func TestBuildHostAccessStateRejectsSharedTokenAcrossHosts(t *testing.T) {
 
 	const sharedToken = "synthetic-shared-token"
 	cfgs := []*config.HostConfig{
-		{Alias: "proxmox-node", APIKeys: []string{sharedToken}},
-		{Alias: "dell-r820", APIKeys: []string{sharedToken}},
+		{Alias: "proxmox-node", APIKeys: []config.APIKey{{Key: sharedToken}}},
+		{Alias: "dell-r820", APIKeys: []config.APIKey{{Key: sharedToken}}},
 	}
 
 	_, _, err := buildHostAccessState(cfgs)
@@ -64,8 +64,8 @@ func TestBuildHostAccessStateRejectsEndpointAliasCollisions(t *testing.T) {
 	t.Parallel()
 
 	cfgs := []*config.HostConfig{
-		{Alias: "prod_box", APIKeys: []string{"prod-token"}},
-		{Alias: "prod box", APIKeys: []string{"prod-space-token"}},
+		{Alias: "prod_box", APIKeys: []config.APIKey{{Key: "prod-token"}}},
+		{Alias: "prod box", APIKeys: []config.APIKey{{Key: "prod-space-token"}}},
 	}
 
 	_, _, err := buildHostAccessState(cfgs)
