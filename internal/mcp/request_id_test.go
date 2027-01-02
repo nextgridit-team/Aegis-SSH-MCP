@@ -199,19 +199,23 @@ func TestCancelledCommandWithSendRequestIDIsRecordedCancelled(t *testing.T) {
 	})
 	enableAlphaSendRequestID(t, h)
 
+	// Cancel once the session is established and the command has started, so
+	// the request ID offer and the aborted command are observed on every run:
+	// a fixed deadline can expire during the handshake on a loaded runner.
 	ctxAlpha := withAccessContext(context.Background(), "token-alpha", "alpha-host")
-	ctx, cancel := context.WithTimeout(ctxAlpha, 150*time.Millisecond)
+	ctx, cancel := context.WithCancel(ctxAlpha)
 	defer cancel()
 
-	start := time.Now()
-	res := callHostTool(t, h.server.makeToolHandler("alpha-host"), ctx, map[string]any{
-		"command": "uptime",
-		"reason":  "check host availability",
-	})
+	running := startHostCall(ctx, h.server.makeToolHandler("alpha-host"))
+	waitForCommandStart(t, h, 1)
+	cancelledAt := time.Now()
+	cancel()
+
+	res := waitForResult(t, running)
 	if !res.IsError {
 		t.Fatalf("cancelled call should return an error: %+v", res)
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
+	if elapsed := time.Since(cancelledAt); elapsed > 2*time.Second {
 		t.Fatalf("cancellation did not return promptly: %s", elapsed)
 	}
 
