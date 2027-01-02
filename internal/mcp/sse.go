@@ -101,7 +101,7 @@ func (a *AegisServer) StartSSE(cfg SSEConfig) error {
 	}
 
 	a.mu.RLock()
-	hasKeys := len(a.apiKeyAliases) > 0
+	hasKeys := len(a.keyGrants) > 0
 	a.mu.RUnlock()
 	if !hasKeys {
 		return fmt.Errorf("SSE transport requires at least one api_keys entry in the host configs")
@@ -243,6 +243,9 @@ func (a *AegisServer) authenticateSSESessionRequest(r *http.Request, sessionID, 
 	}
 	if alias != requestedAlias {
 		return accessContext{}, fmt.Errorf("bearer token is not authorized for this endpoint")
+	}
+	if err := a.refuseEndedHTTPAccess(alias, access.Token); err != nil {
+		return accessContext{}, err
 	}
 
 	return newAccessContext(access.Token, alias), nil

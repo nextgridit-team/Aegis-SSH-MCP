@@ -295,7 +295,7 @@ func writeDynamicCheckConfig(t *testing.T, h *isolationHarness, alias, token, pi
 		RuleProfile:    "test-readonly",
 		TimeoutSeconds: 5,
 		PinnedHosts:    map[string]string{pinnedHost: fingerprint},
-		APIKeys:        []string{token},
+		APIKeys:        []config.APIKey{{Key: token}},
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

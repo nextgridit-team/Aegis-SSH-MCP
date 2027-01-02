@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"aegis-ssh-mcp/internal/strictjson"
 )
@@ -135,7 +136,24 @@ type HostConfig struct {
 	// a host that is not listed here is refused before any connection is made.
 	PinnedHosts map[string]string `json:"pinned_hosts,omitempty"`
 
-	APIKeys []string `json:"api_keys"`
+	// EndsAt is the optional date and time with a time zone at which this host
+	// entry ends.  After the end, calls for the host are refused without a
+	// restart or a reload.  An absent field means the entry has no end.
+	EndsAt AccessEnd `json:"ends_at,omitzero"`
+
+	// APIKeys are the bearer tokens allowed to reach this host's MCP endpoint.
+	// An entry is a plain token string or an object with "key" and an optional
+	// "ends_at" end for that one key.
+	APIKeys []APIKey `json:"api_keys"`
+}
+
+// HostEnd returns the end configured for the host entry itself and whether
+// one is set.  A caller key can carry its own end in addition.
+func (h *HostConfig) HostEnd() (time.Time, bool) {
+	if h.EndsAt.IsZero() {
+		return time.Time{}, false
+	}
+	return h.EndsAt.At(), true
 }
 
 // IdentityError marks a configuration whose managed-host identity cannot be
@@ -314,23 +332,35 @@ func (h *HostConfig) Validate() error {
 	if h.MaxConcurrentCommands < 0 {
 		return fmt.Errorf("max_concurrent_commands must not be negative")
 	}
-	if len(h.APIKeys) > 0 {
-		seen := make(map[string]struct{}, len(h.APIKeys))
-		normalized := make([]string, 0, len(h.APIKeys))
-		for _, raw := range h.APIKeys {
-			key := strings.TrimSpace(raw)
-			if key == "" {
-				continue
-			}
-			if _, exists := seen[key]; exists {
-				continue
-			}
-			seen[key] = struct{}{}
-			normalized = append(normalized, key)
-		}
-		h.APIKeys = normalized
-	}
+	return h.normalizeAPIKeys()
+}
 
+// normalizeAPIKeys trims and deduplicates the configured bearer tokens.  A
+// token repeated with a different end is refused: keeping either one silently
+// would give the key more or less time than the config states.
+func (h *HostConfig) normalizeAPIKeys() error {
+	if len(h.APIKeys) == 0 {
+		return nil
+	}
+	seen := make(map[string]time.Time, len(h.APIKeys))
+	normalized := make([]APIKey, 0, len(h.APIKeys))
+	for _, raw := range h.APIKeys {
+		key := strings.TrimSpace(raw.Key)
+		if key == "" {
+			continue
+		}
+		if previous, exists := seen[key]; exists {
+			if !previous.Equal(raw.End) {
+				return &LoadError{
+					Reason: "api_keys lists the same token more than once with different ends_at values",
+				}
+			}
+			continue
+		}
+		seen[key] = raw.End
+		normalized = append(normalized, APIKey{Key: key, End: raw.End})
+	}
+	h.APIKeys = normalized
 	return nil
 }
 

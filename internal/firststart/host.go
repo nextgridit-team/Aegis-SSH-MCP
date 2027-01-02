@@ -274,7 +274,7 @@ func buildHostConfig(settings hostSettings, keyPath, token string) ([]byte, erro
 		KeyPath:            keyPath,
 		RuleProfile:        settings.profile,
 		HostKeyFingerprint: settings.fingerprint,
-		APIKeys:            []string{token},
+		APIKeys:            []config.APIKey{{Key: token}},
 	}
 	if err := check.Validate(); err != nil {
 		return nil, fmt.Errorf("generated host config is not valid: %w", err)

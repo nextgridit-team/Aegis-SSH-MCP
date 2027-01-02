@@ -122,7 +122,7 @@ func TestRunCreatesFirstHostKeyTokenAndCertificate(t *testing.T) {
 	if loaded.KeyPath != keyPath || loaded.HostKeyFingerprint != testFingerprint {
 		t.Fatalf("unexpected key or fingerprint: %+v", loaded)
 	}
-	if len(loaded.APIKeys) != 1 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(loaded.APIKeys[0]) {
+	if len(loaded.APIKeys) != 1 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(loaded.APIKeys[0].Key) {
 		t.Fatalf("token shape is wrong: %q", loaded.APIKeys)
 	}
 
@@ -130,7 +130,7 @@ func TestRunCreatesFirstHostKeyTokenAndCertificate(t *testing.T) {
 	checkGeneratedCertificate(t, cfg, []string{"localhost"}, []string{"127.0.0.1", "::1", "192.0.2.10"})
 
 	logText := log.String()
-	if strings.Contains(logText, loaded.APIKeys[0]) {
+	if strings.Contains(logText, loaded.APIKeys[0].Key) {
 		t.Fatal("the bearer token was written to the setup log")
 	}
 	if strings.Contains(logText, "PRIVATE KEY") || strings.Contains(logText, string(readFile(t, keyPath))) {

@@ -21,6 +21,7 @@ Each host config tells Aegis:
 - whether the full command text is recorded in the audit log
 - whether the call's request ID is sent to the host as the `AEGIS_REQ` environment variable
 - how many commands one caller key may send per minute and run at the same time
+- whether the host entry or a caller key should stop working at a date and time
 - which bearer tokens can reach that host's MCP endpoint
 - whether blocked commands should return normal errors or fake stealth responses
 - whether returned output should be redacted
@@ -58,6 +59,7 @@ Important behavior:
 - duplicate host aliases fail the config sync
 - duplicate endpoint aliases after sanitizing also fail the config sync
 - duplicate bearer tokens across different hosts also fail the config sync; the error names both host aliases and the token's `key:<12 hex>` label, never the token value
+- an `ends_at` date and time that cannot be read, or that has no time zone, fails the whole config sync; it never means "no end"
 - a config sync keeps the command limit counters and the running commands: a new limit value applies to the next call, and what a caller already used in the current minute stays used
 
 ## Minimal Example
@@ -561,6 +563,34 @@ Example:
 "max_concurrent_commands": 2
 ```
 
+### `ends_at`
+
+Optional.
+
+This is the date and time with a time zone at which this host entry ends.
+
+Example:
+
+```json
+"ends_at": "2027-06-30T18:00:00+02:00"
+```
+
+Behavior:
+
+- the value must be an RFC 3339 date and time with a time zone, for example
+  `2027-06-30T18:00:00Z` or `2027-06-30T18:00:00+02:00`; the same instant may
+  be written in any time zone
+- a value that cannot be read as a date and time with a time zone, such as one
+  without a zone (`2027-06-30T18:00:00`), an empty string, `null` or plain
+  text, fails the whole config sync when the settings load; it never means
+  "no end"
+- without `ends_at` the host entry has no end and everything works as before;
+  a config file that already exists keeps loading unchanged
+- a dynamic profile may carry the same field; it ends the whole profile
+- an end applies to the host entry as a whole, for every caller and for the
+  `local-stdio` transport; see [Access Ends](#access-ends) for what happens at
+  and after the end
+
 ### `stealth_mode`
 
 Optional.
@@ -581,7 +611,9 @@ Example:
 
 Important behavior:
 
-- this only affects validation failures
+- this only affects refusals the gateway decides itself: a command blocked by
+  the rule engine, a call refused because the host entry or the caller key has
+  ended, and a command stopped at that end
 - it does not hide real SSH connection or execution errors
 - audit logs still record the blocked event
 - a command check for this host is refused itself, without inspecting the command, so a check cannot reveal whether a command would be allowed
@@ -604,7 +636,8 @@ Example:
 This is only used when:
 
 - `stealth_mode` is `true`
-- a command is blocked by the rule engine
+- a command is blocked by the rule engine, or the host entry or the caller key
+  has ended
 
 ### `redaction_enabled`
 
@@ -716,14 +749,17 @@ Important behavior:
 
 Optional for `stdio`, but effectively required for the HTTP transport.
 
-This is the list of bearer tokens allowed to access this host's MCP endpoint.
+This is the list of bearer tokens allowed to access this host's MCP endpoint. A
+token with no end is written as a plain string. A token that should end by
+itself is written as an object with `key` and `ends_at`.
 
 Example:
 
 ```json
 "api_keys": [
   "change-me-my-server-token",
-  "optional-second-token-for-the-same-host"
+  "optional-second-token-for-the-same-host",
+  {"key": "change-me-short-lived-token", "ends_at": "2027-06-30T18:00:00Z"}
 ]
 ```
 
@@ -731,19 +767,97 @@ Important behavior:
 
 - Aegis trims whitespace around each token
 - blank entries are removed
-- duplicate entries inside the same config are deduplicated
+- duplicate entries inside the same config are deduplicated; the same token
+  listed twice with different `ends_at` values is refused
 - a token can belong to only one host config
 - HTTP transport startup requires at least one configured token somewhere in the config set
 - if a host has no `api_keys`, nothing can authenticate to that host's HTTP endpoints
 - every Streamable HTTP request re-validates the token against the live config and must carry it in the `Authorization` header; a session ID alone gives no access
 - every SSE request re-validates the token against the live config, so removing a token and letting the watcher reload the config revokes it immediately, including sessions that were already open
 - audit records identify the caller as `key:<12 hex>` (a SHA-256 prefix of the token) or `local-stdio`; the token value is never logged, and config errors identify a token only by that label
+- an `ends_at` inside a key entry is optional and follows the same rules as the
+  host `ends_at` field: an RFC 3339 date and time with a time zone, refused at
+  load when it cannot be read; a key entry object may not carry any other
+  field, and an object without `key` is refused
 
 Clients must send these values as:
 
 ```text
 Authorization: Bearer <token>
 ```
+
+## Access Ends
+
+A host entry or a single caller key can end by itself: put an `ends_at` date and
+time with a time zone on the host config, on an `api_keys` entry, or on both.
+Without it nothing changes; a config file that already exists keeps working as
+before.
+
+Example: a host entry that works until the end of June, and a short-lived token
+that stops working after one shift. The rest of the host config is unchanged.
+
+```json
+{
+  "config_type": "host",
+  "alias": "my-server",
+  "host_ip": "192.168.1.100",
+  "ssh_user": "ops",
+  "auth_method": "key",
+  "key_path": "/keys/my-server.pem",
+  "rule_profile": "readonly-safe",
+  "host_key_fingerprint": "SHA256:replace-this-with-your-real-host-key",
+  "ends_at": "2027-06-30T23:59:59+02:00",
+  "api_keys": [
+    "change-me-long-lived-token",
+    {"key": "change-me-shift-token", "ends_at": "2027-06-01T18:00:00Z"}
+  ]
+}
+```
+
+Behavior:
+
+- the value is an absolute date and time with a time zone (RFC 3339); times
+  are compared as instants, so `2027-06-30T18:00:00+02:00` and
+  `2027-06-30T16:00:00Z` are the same moment
+- the end is inclusive: at the instant given as the end the host entry or key
+  no longer works; one second before it still does
+- after the end, new HTTP requests and new tool calls are refused at once,
+  without a restart and without reloading the settings: the end is read from
+  the loaded config and compared with the server clock on every request and
+  every call
+- the answer names the reason: `host entry ended at 2027-06-30T21:59:59Z` or
+  `caller key ended at 2027-06-01T18:00:00Z`. An HTTP request receives `401`
+  with that text; a tool call receives `AEGIS BLOCKED - <reason>` and its audit
+  record has decision `FAIL` and the same reason. The token value is never in
+  the answer, the audit record or the error text
+- on a host with `stealth_mode` on, a refused tool call receives the same fake
+  response as a blocked command (`bash: command not found` unless
+  `fake_response` is set) and a check tool is refused the same way; the audit
+  record still names the real reason and carries `stealth_mode: true`
+- the host's check tool applies the same check and refuses an ended host entry
+  or key before it looks at the command or opens a connection
+- an open SSE or Streamable HTTP session does not keep an ended access alive:
+  every request on it re-checks the token and the host entry against the live
+  config and is refused once the end has passed
+- a command that is running when the end arrives is stopped the same way as at
+  its `command_timeout_seconds` limit: the connection is closed and the call
+  answers `command stopped: <reason>`. Its audit record has decision
+  `CANCELLED` and the reason `<reason>; command stopped`. A caller
+  cancellation keeps its own `CANCELLED` record. On a host with `stealth_mode`
+  on, that answer is the fake response instead, so the stop hides the end like
+  a blocked command does, and the audit record still names the real reason and
+  carries `stealth_mode: true`
+- the gateway writes a warning audit record when an end is at most 24 hours
+  away: `operation_class` `access_end_warning`, `decision` `SYSTEM`, actor
+  `aegis-system`, `configured_host` set to the host alias, and a reason naming
+  the host entry or the caller's `key:<12 hex>` label and the end. It is
+  written once per host entry or key for each start of the gateway, never
+  repeats on a reload while the end stays the same, and never contains the key
+  value
+- every end is read at the instant of the call: if the clock is set back before
+  the end, the host entry or key works again; nothing about the end is cached
+- an end only takes access away; it never makes a refused command run. A key
+  with an end still needs to pass every other check exactly like one without
 
 ## Endpoint Mapping
 
