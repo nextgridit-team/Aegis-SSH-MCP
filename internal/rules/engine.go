@@ -32,6 +32,11 @@ type Profile struct {
 	// intends to allow every command that does not match a blacklist pattern.
 	AllowAllCommands bool `json:"allow_all_commands"`
 
+	// LintExceptions records accepted loose-rule findings with the reason for
+	// each.  Each exception names a loose-rule identifier and a pattern that
+	// exists in this profile.
+	LintExceptions []LintException `json:"lint_exceptions,omitempty"`
+
 	compiledWhitelist           []*regexp.Regexp
 	compiledBlacklist           []*regexp.Regexp
 	compiledExecutableWhitelist []*regexp.Regexp
@@ -131,7 +136,17 @@ func loadProfile(path string) (*Profile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-	return parseProfileData(data, path)
+	p, err := parseProfileData(data, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := loadLintSidecar(path, p); err != nil {
+		return nil, fmt.Errorf("rules file %s: %w", path, err)
+	}
+	if err := validateLintExceptions(p); err != nil {
+		return nil, fmt.Errorf("rules file %s: %w", path, err)
+	}
+	return p, nil
 }
 
 func decodeProfile(data []byte) (Profile, error) {

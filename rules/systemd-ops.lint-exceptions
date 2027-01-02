@@ -1,0 +1,10 @@
+{
+  "profile_name": "systemd-ops",
+  "lint_exceptions": [
+    {
+      "rule": "program-launcher",
+      "pattern": "^systemctl$",
+      "reason": "This is the service operations profile: whitelist_regex names each allowed service verb and unit operand shape, and blacklist_regex refuses host selection and system power actions."
+    }
+  ]
+}

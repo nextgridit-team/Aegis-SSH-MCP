@@ -109,6 +109,26 @@ A check is recorded as an audit entry marked with `check: true`; its `decision` 
 
 A check call counts toward the host's command limits like a real call: it spends the caller's `max_commands_per_minute` budget and is subject to `max_concurrent_commands`, holding a running place only while the check itself runs. A check over a limit is refused with the same refusal a real call gives.
 
+### Checking hosts and rule profiles from the terminal
+
+The gateway binary also has a read-only `check` subcommand for an operator:
+`aegis-ssh-mcp check [--host <alias>] [--json]`. It is not an MCP tool and
+agents cannot reach it over any transport. It validates each host config, the
+host name, the SSH port, the pinned host key and the configured sign-in, and it
+reports whether each rule profile in use is valid and which rules are loose.
+It never opens an SSH session or runs a command on a host: it authenticates
+and closes the connection. A host key that does not match the pin is reported
+with the presented fingerprint and rejected before any credential is sent; the
+check never accepts or saves a new host key. It writes no file, needs no new
+port and can run beside a running gateway. Each probed host adds one audit
+record with actor `aegis-system`, `operation_class` `host_check`, `check` set
+to `true`, the configured host alias and decision `PASS` or `FAIL`; command
+output is never captured. The report contains host names, addresses and rule
+patterns, and never a bearer token, password, key material or key path; see
+[operations.md](operations.md#checking-hosts-and-rule-profiles). Loose-rule
+findings at startup are logged once as a short count naming the command and
+never stop the gateway from starting.
+
 ### Requesting a rule for a refused command
 
 Each host config also exposes a per-host request tool named `aegis_request_<alias>` beside the command and check tools. It takes the command text (and the same target and reason arguments as the other host tools) and lets an agent ask for a rule when a command is refused because it matches no allow-list entry.

@@ -283,7 +283,7 @@ def check_installed_rules(install_dir):
     """The downloaded rule profiles must be the ones in this checkout."""
     source = ROOT / "rules"
     installed = install_dir / "rules"
-    expected = sorted(path.name for path in source.glob("*.json"))
+    expected = sorted(path.name for path in source.iterdir() if path.is_file())
     actual = sorted(path.name for path in installed.iterdir())
     if actual != expected:
         raise AssertionError(f"installed rule profiles {actual} do not match the checkout's {expected}")

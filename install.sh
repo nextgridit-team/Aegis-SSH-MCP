@@ -950,6 +950,21 @@ download_rules() {
         chmod 644 "$rules_dir/${profile}.json" || die "Could not set the permissions on rules/${profile}.json. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
         rule_hash=$(sha256_file "$rules_dir/${profile}.json")
         printf '%s  %s.json\n' "$rule_hash" "$profile" >> "$manifest_file"
+        sidecar_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/rules/${profile}.lint-exceptions"
+        sidecar_file="$rules_dir/${profile}.lint-exceptions"
+        if fetch_file "$sidecar_url" "$sidecar_file"; then
+            if [ ! -s "$sidecar_file" ] \
+                || ! grep -q "\"profile_name\"[[:space:]]*:[[:space:]]*\"${profile}\"" "$sidecar_file"; then
+                die "The downloaded rules/${profile}.lint-exceptions is incomplete or is not an Aegis-SSH-MCP lint exception file. Check your network connection and run this command again."
+            fi
+            chmod 644 "$sidecar_file" || die "Could not set the permissions on rules/${profile}.lint-exceptions. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+            sidecar_hash=$(sha256_file "$sidecar_file")
+            printf '%s  %s.lint-exceptions\n' "$sidecar_hash" "$profile" >> "$manifest_file"
+        elif [ "$download_error_kind" = "http" ] && [ "$download_error_status" = "404" ]; then
+            rm -f "$sidecar_file" 2>/dev/null || true
+        else
+            die "Downloading ${sidecar_url} failed: ${AEGIS_DOWNLOAD_REASON}."
+        fi
     done
     chmod 644 "$manifest_file" || true
 }
@@ -1331,35 +1346,82 @@ move_prepare_into_place() {
     fi
 }
 
+manifest_hash() {
+    awk -v name="$1" '$2 == name { print $1; exit }' "$AEGIS_INSTALL_DIR/.rules.sha256" 2>/dev/null || true
+}
+
+rule_file_changed() {
+    rule_name=$1
+    new_file=$2
+    dest_file=$3
+    if [ ! -f "$dest_file" ]; then
+        return 1
+    fi
+    new_hash=$(sha256_file "$new_file")
+    current_hash=$(sha256_file "$dest_file")
+    if [ "$current_hash" = "$new_hash" ]; then
+        return 1
+    fi
+    old_hash=$(manifest_hash "$rule_name")
+    if [ -n "$old_hash" ] && [ "$current_hash" = "$old_hash" ]; then
+        return 1
+    fi
+    return 0
+}
+
+update_rule_file() {
+    rule_name=$1
+    new_file=$2
+    dest_file=$3
+    new_manifest=$4
+    new_hash=$(sha256_file "$new_file")
+    if [ -f "$dest_file" ] && [ "$(sha256_file "$dest_file")" = "$new_hash" ]; then
+        printf '%s  %s\n' "$new_hash" "$rule_name" >> "$new_manifest"
+        return 0
+    fi
+    if ! cp "$new_file" "$dest_file"; then
+        die "Could not update rules/${rule_name}. Check the free space and permissions, then run this command again."
+    fi
+    chmod 644 "$dest_file" || true
+    printf '%s  %s\n' "$new_hash" "$rule_name" >> "$new_manifest"
+}
+
+record_manifest_entry() {
+    rule_name=$1
+    new_manifest=$2
+    old_hash=$(manifest_hash "$rule_name")
+    if [ -n "$old_hash" ]; then
+        printf '%s  %s\n' "$old_hash" "$rule_name" >> "$new_manifest"
+    fi
+}
+
 update_rules() {
     new_manifest="$AEGIS_STAGE/.rules.sha256.new"
     : > "$new_manifest" || die "Could not write $new_manifest. Check the free disk space and permissions, then run this command again."
     # shellcheck disable=SC2086 # profiles is a newline-separated list
     for profile in $AEGIS_PROFILES; do
-        new_file="$AEGIS_STAGE/rules/${profile}.json"
-        dest_file="$AEGIS_INSTALL_DIR/rules/${profile}.json"
-        new_hash=$(sha256_file "$new_file")
-        old_hash=$(awk -v name="${profile}.json" '$2 == name { print $1; exit }' "$AEGIS_INSTALL_DIR/.rules.sha256" 2>/dev/null || true)
-        if [ ! -f "$dest_file" ]; then
-            cp "$new_file" "$dest_file" || die "Could not update rules/${profile}.json. Check the free space and permissions, then run this command again."
-            chmod 644 "$dest_file" || true
-            printf '%s  %s.json\n' "$new_hash" "$profile" >> "$new_manifest"
+        rule_name="${profile}.json"
+        new_file="$AEGIS_STAGE/rules/${rule_name}"
+        dest_file="$AEGIS_INSTALL_DIR/rules/${rule_name}"
+        sidecar_name="${profile}.lint-exceptions"
+        new_sidecar="$AEGIS_STAGE/rules/${sidecar_name}"
+        dest_sidecar="$AEGIS_INSTALL_DIR/rules/${sidecar_name}"
+        if rule_file_changed "$rule_name" "$new_file" "$dest_file"; then
+            warn "Kept the changed rule profile rules/${rule_name}."
+            record_manifest_entry "$rule_name" "$new_manifest"
+            record_manifest_entry "$sidecar_name" "$new_manifest"
             continue
         fi
-        current_hash=$(sha256_file "$dest_file")
-        if [ "$current_hash" = "$new_hash" ]; then
-            printf '%s  %s.json\n' "$new_hash" "$profile" >> "$new_manifest"
-            continue
-        fi
-        if [ -n "$old_hash" ] && [ "$current_hash" = "$old_hash" ]; then
-            cp "$new_file" "$dest_file" || die "Could not update rules/${profile}.json. Check the free space and permissions, then run this command again."
-            chmod 644 "$dest_file" || true
-            printf '%s  %s.json\n' "$new_hash" "$profile" >> "$new_manifest"
-            continue
-        fi
-        warn "Kept the changed rule profile rules/${profile}.json."
-        if [ -n "$old_hash" ]; then
-            printf '%s  %s.json\n' "$old_hash" "$profile" >> "$new_manifest"
+        update_rule_file "$rule_name" "$new_file" "$dest_file" "$new_manifest"
+        if [ -f "$new_sidecar" ]; then
+            if rule_file_changed "$sidecar_name" "$new_sidecar" "$dest_sidecar"; then
+                warn "Kept the changed rule profile rules/${sidecar_name}."
+                record_manifest_entry "$sidecar_name" "$new_manifest"
+                continue
+            fi
+            update_rule_file "$sidecar_name" "$new_sidecar" "$dest_sidecar" "$new_manifest"
+        elif [ -f "$dest_sidecar" ]; then
+            rm -f "$dest_sidecar" || die "Could not remove the old rules/${sidecar_name}. Check the permissions, then run this command again."
         fi
     done
     mv -f "$new_manifest" "$AEGIS_INSTALL_DIR/.rules.sha256" || die "Could not update .rules.sha256 in $AEGIS_INSTALL_DIR. Check the permissions, then run this command again."

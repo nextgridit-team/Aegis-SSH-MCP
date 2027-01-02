@@ -76,6 +76,9 @@ func NewAegisServer(configsDir, rulesDir string, logger *audit.Logger) (*AegisSe
 	if err != nil {
 		return nil, fmt.Errorf("rule engine init: %w", err)
 	}
+	if summary := looseRuleSummary(ruleEngine.AllLooseRules()); summary != "" {
+		_, _ = fmt.Fprint(os.Stderr, summary)
+	}
 
 	hooks := &server.Hooks{}
 	mcpSrv := server.NewMCPServer(

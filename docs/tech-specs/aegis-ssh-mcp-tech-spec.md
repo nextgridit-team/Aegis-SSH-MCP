@@ -320,6 +320,7 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |-- certs
 |   `-- .gitkeep
 |-- ci_config_test.go
+|-- cli.go
 |-- configs
 |   `-- example-host.json
 |-- docker-compose.yml
@@ -347,7 +348,16 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- invisible.go
 |   |   |-- logger.go
 |   |   |-- logger_test.go
-|   |   `-- syslog.go
+|   |   |-- syslog.go
+|   |-- check
+|   |   |-- check.go
+|   |   |-- check_test.go
+|   |   |-- cli.go
+|   |   |-- cli_test.go
+|   |   |-- fixture_test.go
+|   |   |-- hosts.go
+|   |   |-- profiles.go
+|   |   `-- report.go
 |   |-- command
 |   |   |-- command.go
 |   |   |-- command_test.go
@@ -377,6 +387,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- limits_test.go
 |   |   |-- log_command.go
 |   |   |-- log_command_test.go
+|   |   |-- loose_rules_startup.go
+|   |   |-- loose_rules_startup_test.go
 |   |   |-- operation_class_test.go
 |   |   |-- origin.go
 |   |   |-- protocol_metadata_test.go
@@ -437,6 +449,9 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- firewall_profiles_test.go
 |   |   |-- fuzz_seeds_test.go
 |   |   |-- fuzz_test.go
+|   |   |-- inspect.go
+|   |   |-- lint.go
+|   |   |-- lint_test.go
 |   |   |-- logs_readonly_find_test.go
 |   |   |-- pathguard.go
 |   |   |-- pathguard_test.go
@@ -455,6 +470,8 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 |   |   |-- executor.go
 |   |   |-- executor_test.go
 |   |   |-- permissions_test.go
+|   |   |-- probe.go
+|   |   |-- probe_test.go
 |   |   `-- redaction_test.go
 |   |-- strictjson
 |   |   |-- duplicate.go
@@ -502,6 +519,11 @@ Non-browser MCP clients send no `Origin` header and keep working unchanged.
 ## Runtime Startup
 
 `main.go` now supports transport selection through `AEGIS_TRANSPORT`.
+
+When the first argument is `check`, `main` runs the read-only check subcommand
+(see [`internal/check`](#internalcheck-and-the-check-subcommand)) and exits with
+its status instead of starting the server. Any other invocation behaves as
+before.
 
 Supported values:
 
@@ -669,6 +691,10 @@ Responsibilities:
 - validate an operator-approved rule pattern (`ValidateRulePattern`: single line, anchored at both ends with an unescaped `$`, valid regex) and prepare a profile with it appended to `whitelist_regex` (`PrepareProfileWithRule`), checking the candidate profile and the whole rules directory through the same strict loader an Engine reload uses; refuse a pattern already present
 - validate a parsed command against a loaded profile with `ValidateWithProfile`, the same checks `Engine.Validate` runs
 - reload all rule profiles on disk changes, keeping the previous profiles when a reload fails
+- load a whole rules directory for inspection without stopping at the first invalid file, so one broken profile is reported beside the valid ones
+- require every `lint_exceptions` entry to name a known loose-rule id, a reason and a pattern present in the profile
+- load an optional `<profile>.lint-exceptions` sidecar beside a rule profile and validate its entries against the profile; the suffix is not `.json`, so an earlier release ignores it and loads the bundled profile files unchanged
+- compute loose-rule findings (unrestricted arguments, unanchored patterns, catch-all allow, open paths, program launchers, file writers, open sudo) for a loaded profile
 
 Validation order:
 
@@ -719,6 +745,7 @@ Responsibilities:
 - require and verify the pinned host key fingerprint before authentication
 - execute one non-interactive SSH command
 - when the host config sets `send_request_id`, offer the call's request ID to the server as `AEGIS_REQ` through the SSH session's env request before the command starts, never changing the command text, and report whether the server accepted it
+- probe a host by dialing, verifying the pinned host key and authenticating, then closing the connection without opening a session or running a command; report the port, host key (including the presented fingerprint on a mismatch) and sign-in stage separately
 - collect stdout, stderr, exit code
 - apply redaction before returning output
 
@@ -776,6 +803,36 @@ Responsibilities:
 - enforce one-host-per-endpoint behavior for SSE and Streamable HTTP sessions
 - start stdio or HTTPS serving (Streamable HTTP and SSE on one listener)
 - write each call's audit record and bound the refusal records one caller can add for one host
+- log one short startup line with the loose-rule warning count and the check command name; findings never stop startup
+
+### `internal/check` and the `check` subcommand
+
+`main` dispatches `aegis-ssh-mcp check [--host <alias>] [--json]` to
+`internal/check` before the server starts (root `cli.go` wires the resolved
+directories and audit logger). It is a terminal-only operator command, not an
+MCP tool, and changes no file and needs no new port. For each host config file
+it validates settings (reporting a broken config beside the valid ones),
+resolves the host name, checks the SSH port, verifies the pinned host key
+(reporting the presented fingerprint on a mismatch and rejecting it before any
+credential is sent; a new key is never accepted or saved), checks sign-in with
+the configured key or password, and checks the rule profile is found and valid.
+Each dynamic profile is checked at every host listed in `pinned_hosts`. A probe
+opens no SSH session and runs no command.
+
+Profiles in use are reported with their loose-rule findings (rule id, reason,
+tighter example) using the same rule loader as the gateway; rule files that
+fail to load are reported as invalid. Each host has its own time limit
+(`timeout_seconds`), up to four hosts are checked at the same time, and an
+unreachable or slow host does not stop the others. Exit codes: 0 fine, 1
+something to look at (failed check, invalid profile or loose rule), 2 the
+check could not run (missing directory, bad option or invalid audit-log
+setting). Text output states what is wrong and what to do; `--json` writes the
+same report as JSON. Output contains host names, addresses and rule patterns
+and never a bearer token, password, key material or key path. Each probed host
+writes one audit record with actor `aegis-system`, `operation_class`
+`host_check`, `check: true`, `configured_host` set to the host alias, decision
+`PASS` or `FAIL`, the first failed check as reason when failing, and
+`duration_ms`.
 
 Key files:
 
