@@ -31,10 +31,11 @@ var invisibleRanges = [][2]rune{
 	{0xE0000, 0xE0FFF}, // tags, variation selectors supplement and reserved
 }
 
-// isInvisibleRune reports whether r has no visible glyph.  Besides white
-// space and runes that are not printable it covers the default-ignorable code
-// points and blank fillers in invisibleRanges.
-func isInvisibleRune(r rune) bool {
+// IsInvisibleRune reports whether r has no visible glyph: white space, a rune
+// that is not printable, or a default-ignorable code point or blank filler in
+// invisibleRanges.  An escaper that renders stored text for a terminal must
+// escape every rune this reports, or an invisible rune passes through raw.
+func IsInvisibleRune(r rune) bool {
 	if unicode.IsSpace(r) || !unicode.IsPrint(r) {
 		return true
 	}
@@ -46,8 +47,8 @@ func isInvisibleRune(r rune) bool {
 	return false
 }
 
-// isAttachingMark reports whether r is a combining mark that is only visible
-// when attached to a preceding base character.
-func isAttachingMark(r rune) bool {
+// IsAttachingMark reports whether r is a combining mark that is only visible
+// attached to a preceding base character.
+func IsAttachingMark(r rune) bool {
 	return unicode.IsMark(r)
 }

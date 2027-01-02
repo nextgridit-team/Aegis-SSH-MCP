@@ -558,6 +558,41 @@ func TestDisplayTextEscapesInvisibleCharacters(t *testing.T) {
 	if got := displayText("df\u202e -h"); got != `df\u202e -h` {
 		t.Fatalf("displayText of bidi-override command = %q", got)
 	}
+	// One code point per invisibility class: a variation selector, the
+	// combining grapheme joiner, the Braille pattern blank, the Hangul
+	// fillers, a tag character past the basic plane and an unattached
+	// combining mark.  All render blank or zero-width, so each must be
+	// escaped rather than printed raw.
+	classes := []struct {
+		name string
+		r    rune
+		want string
+	}{
+		{"variation selector", '\uFE0F', `\ufe0f`},
+		{"combining grapheme joiner", '\u034F', `\u034f`},
+		{"braille pattern blank", '\u2800', `\u2800`},
+		{"hangul choseong filler", '\u115F', `\u115f`},
+		{"hangul jungseong filler", '\u1160', `\u1160`},
+		{"hangul filler", '\u3164', `\u3164`},
+		{"halfwidth hangul filler", '\uFFA0', `\uffa0`},
+		{"tag latin small letter a", '\U000E0061', `\U000e0061`},
+		{"unattached combining acute", '\u0301', `\u0301`},
+	}
+	for _, tc := range classes {
+		got := displayText("df " + string(tc.r) + " -h")
+		want := "df " + tc.want + " -h"
+		if got != want {
+			t.Errorf("%s: displayText = %q, want %q", tc.name, got, want)
+		}
+	}
+	// A mark attached to a base character stays as written, so decomposed
+	// text displays unchanged.  A mark after a collapsed space has no base.
+	if got := displayText("df\u0301 -h"); got != "df\u0301 -h" {
+		t.Errorf("displayText of an attached mark = %q", got)
+	}
+	if got := displayText("cafe\u0301"); got != "cafe\u0301" {
+		t.Errorf("displayText changed decomposed text to %q", got)
+	}
 	if got := displayText("a\nb\t c"); got != "a b c" {
 		t.Fatalf("displayText collapsed whitespace to %q", got)
 	}

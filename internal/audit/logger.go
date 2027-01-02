@@ -261,8 +261,8 @@ func NormalizeAgentReason(reason string) string {
 	canAttach := false
 
 	for _, r := range reason {
-		mark := isAttachingMark(r)
-		if isInvisibleRune(r) || (mark && !canAttach) {
+		mark := IsAttachingMark(r)
+		if IsInvisibleRune(r) || (mark && !canAttach) {
 			pendingSpace = b.Len() > 0
 			canAttach = false
 			continue
