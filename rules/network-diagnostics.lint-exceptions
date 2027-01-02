@@ -16,6 +16,11 @@
       "rule": "unrestricted-arguments",
       "pattern": "^netstat(\\s+.*)?$",
       "reason": "netstat only reads and prints socket and routing tables; options change which tables or address families are shown and netstat cannot write files or start other programs."
+    },
+    {
+      "rule": "unrestricted-arguments",
+      "pattern": "^ip\\s+(addr(\\s+(show|list)(\\s+.*)?)?|route(\\s+(show|list|get)(\\s+.*)?)?|link(\\s+(show|list)(\\s+.*)?)?|neigh(\\s+(show|list)(\\s+.*)?)?)$",
+      "reason": "The ip pattern allows only addr, route, link and neigh queries that show, list or get existing entries; options change the address family or output format and do not change host state."
     }
   ]
 }

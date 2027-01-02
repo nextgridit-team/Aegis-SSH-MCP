@@ -31,6 +31,11 @@
       "rule": "unrestricted-arguments",
       "pattern": "^dpkg\\s+(-l|--list)(\\s+\\S+)*$",
       "reason": "dpkg -l only reads and prints the installed-package list; the optional trailing operands are package-name patterns that filter which packages are listed, and this form does not write files or start other programs."
+    },
+    {
+      "rule": "unrestricted-arguments",
+      "pattern": "^pacman\\s+(-Q(\\s+\\S+)*|-Qi\\s+\\S+|-Ql\\s+\\S+)$",
+      "reason": "pacman -Q only reads and prints the installed-package list; the optional trailing operands are package-name patterns that filter which packages are listed, and this form does not write files or start other programs."
     }
   ]
 }

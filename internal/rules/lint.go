@@ -358,7 +358,10 @@ func openArgumentTail(raw string) bool {
 	if openClassRun(body) {
 		return true
 	}
-	return operandGroupTail(body)
+	if operandGroupTail(body) {
+		return true
+	}
+	return parsedOpenArgumentTail(raw)
 }
 
 func isProgramNameRune(r rune) bool {
