@@ -567,6 +567,58 @@ func TestLeadingProgramsBoundsCandidateAllocation(t *testing.T) {
 	}
 }
 
+func TestFirstProgramInListPlainFragmentsAllocateNothing(t *testing.T) {
+	const fragments = 1000
+	programs := make([]string, fragments)
+	for i := range programs {
+		programs[i] = fmt.Sprintf("q%03dzq%d", i, i%7)
+	}
+	programs[fragments-1] = "bash"
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got := firstProgramInList(programs, launcherPrograms)
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+
+	if got != "bash" {
+		t.Fatalf("firstProgramInList returned %q, want bash", got)
+	}
+	const allocLimit = 64 << 10
+	if allocated > allocLimit {
+		t.Fatalf("firstProgramInList allocated %d bytes, want at most %d", allocated, allocLimit)
+	}
+}
+
+func TestFirstProgramInListReportsFirstMatchingName(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		programs []string
+		list     []string
+		want     string
+	}{
+		{name: "plain name", programs: []string{"zz", "bash"}, list: launcherPrograms, want: "bash"},
+		{name: "list name is lowered", programs: []string{"bash"}, list: []string{"BASH"}, want: "BASH"},
+		{name: "class fragment", programs: []string{"[sb]h"}, list: launcherPrograms, want: "sh"},
+		{name: "wildcard fragment", programs: []string{"e.v"}, list: launcherPrograms, want: "env"},
+		{name: "first list entry wins", programs: []string{"(?:bash|sh)"}, list: launcherPrograms, want: "sh"},
+		{name: "unparsable fragment skipped", programs: []string{"(", "tee"}, list: writerPrograms, want: "tee"},
+		{name: "plain miss", programs: []string{"zz"}, list: launcherPrograms, want: ""},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := firstProgramInList(tc.programs, tc.list); got != tc.want {
+				t.Fatalf("firstProgramInList(%v, %v) = %q, want %q", tc.programs, tc.list, got, tc.want)
+			}
+		})
+	}
+}
+
 func programNamesContain(names []string, want string) bool {
 	for _, name := range names {
 		if name == want {

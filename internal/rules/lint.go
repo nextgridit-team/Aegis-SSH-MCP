@@ -283,16 +283,47 @@ func (c *looseRuleCollector) addProgramCapability(pattern string, programs []str
 	}
 }
 
+// firstProgramInList returns the first concrete program name in list that any
+// candidate fragment matches, or "" when none matches.  Each fragment is
+// compiled once and matched against every name in list.
 func firstProgramInList(programs, list []string) string {
 	for _, program := range programs {
-		for _, candidate := range list {
-			if programNameMatches(program, candidate) {
-				return candidate
-			}
+		if name := firstListedProgram(program, list); name != "" {
+			return name
 		}
 	}
 	return ""
 }
+
+// firstListedProgram returns the first program name in list the candidate
+// fragment matches, or "" when none matches.  A fragment written without
+// regular-expression syntax is compared as plain text, so a concrete program
+// name needs no compilation.
+func firstListedProgram(fragment string, list []string) string {
+	if !strings.ContainsAny(fragment, programNameSyntaxChars) {
+		for _, name := range list {
+			if fragment == strings.ToLower(name) {
+				return name
+			}
+		}
+		return ""
+	}
+	re, err := regexp.Compile("^(?:" + fragment + ")$")
+	if err != nil {
+		return ""
+	}
+	for _, name := range list {
+		if re.MatchString(strings.ToLower(name)) {
+			return name
+		}
+	}
+	return ""
+}
+
+// programNameSyntaxChars are the regular-expression characters a candidate
+// fragment can carry.  A fragment without any of them is a literal program
+// name and is compared as text.
+const programNameSyntaxChars = `\.+*?()|[]{}^$`
 
 func firstPathProgram(raw string) string {
 	return firstProgramInList(leadingPrograms(raw), pathPrograms)
@@ -305,16 +336,6 @@ func firstMatchingProgram(re *regexp.Regexp, programs []string) string {
 		}
 	}
 	return ""
-}
-
-// programNameMatches reports whether a program-name candidate, which may hold
-// wildcard and class fragments, matches one concrete program name.
-func programNameMatches(candidate, name string) bool {
-	re, err := regexp.Compile("^(?:" + candidate + ")$")
-	if err != nil {
-		return false
-	}
-	return re.MatchString(strings.ToLower(name))
 }
 
 var catchAllCommands = []string{"x", "x y", "rm -rf /tmp/example", "a b c d e", "whoami"}
